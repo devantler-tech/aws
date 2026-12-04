@@ -37,7 +37,7 @@ jq -e --arg role "$role" --arg region "$region" --arg account "$account" --arg s
       (.env | keys == ["CONFIRM"]) and .env.CONFIRM == "${{ inputs.confirm }}") and
     (.steps[2] | keys == ["id","name","run","shell"]) and
     (.steps[1] | keys == ["id","name","uses","with"] and
-      .uses == "aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd" and
+      .uses == "aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5" and
       (.with | keys == ["action-timeout-s","allowed-account-ids","aws-region","inline-session-policy","mask-aws-account-id","output-credentials","retry-max-attempts","role-duration-seconds","role-session-name","role-to-assume","translate-env-variables","unset-current-credentials"]) and
       .with."role-to-assume" == "${{ env.ROLE_ARN }}" and
       .with."aws-region" == "${{ env.AWS_REGION }}" and
