@@ -62,7 +62,7 @@ jobs:
       # version the platform runs (its crossplane HelmRelease).
       CROSSPLANE_CLI_VERSION: v2.5.0
       CROSSPLANE_CLI_SHA256: 065dd6b40c9ea5fc71e49900d5c924cc0bec7f58375922ddbde6b402f292347e
-      CROSSPLANE_IMAGE: xpkg.crossplane.io/crossplane/crossplane:v2.4.2
+      CROSSPLANE_IMAGE: xpkg.crossplane.io/crossplane/crossplane:v2.4.3
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
