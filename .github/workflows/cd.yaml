@@ -38,7 +38,7 @@ jobs:
       id-token: write # keyless cosign signing as this workflow (Fulcio + Rekor via GitHub OIDC)
     steps:
       - name: 🛡️ Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - name: 📑 Checkout
@@ -49,6 +49,6 @@ jobs:
       # the SHA must be reachable from a tag, or zizmor flags it as an impostor).
       # Dependabot's github-actions ecosystem manages this pin.
       - name: 📦 Publish signed manifests
-        uses: devantler-tech/.github/actions/publish-app@2241107573fc6e7b90e025b5eb7ceb6991cd27fe # v24.0.5
+        uses: devantler-tech/.github/actions/publish-app@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
         with:
           mode: manifests
