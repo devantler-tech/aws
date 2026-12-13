@@ -3,11 +3,15 @@
 def role: type == "string" and test("\\Aarn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+\\z");
 def account: split(":")[4];
 def base_keys: ["custodian","environment","key_arn","packager","recoverer","rotation_admin"];
+def publication_roles:
+  if (.archive|has("publication")) then [.archive.publication.host_role,.archive.publication.publisher] else [] end;
 def principals: [.custodian,.packager,.recoverer,.rotation_admin] +
   (if has("runner") then [.runner,.trigger] else [] end) +
-  (if has("archive") then [.archive.reader] else [] end);
+  (if has("archive") then [.archive.reader] + publication_roles else [] end);
 def archive:
-  type=="object" and keys==["bucket","bucket_owner","generation_sha256","reader","retention_days"] and
+  ["bucket","bucket_owner","generation_sha256","reader","retention_days"] as $names |
+  type=="object" and (keys==$names or
+    (keys==($names+["publication"]|sort) and (.publication|type=="object" and keys==["host_role","publisher"]))) and
   (.bucket | type=="string" and test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z")) and
   (.bucket_owner | type=="string" and test("\\A[0-9]{12}\\z")) and
   (.generation_sha256 | type=="string" and test("\\A[a-f0-9]{64}\\z")) and
@@ -25,7 +29,7 @@ def capability($sid; $role; $action; $conditions):
   {Sid:$sid,Effect:"Allow",Principal:{AWS:$role},Action:[$action],Resource:"*",Condition:$conditions};
 def identity_policy($statement; $key):
   {Version:"2012-10-17",Statement:[($statement | del(.Principal) | .Resource=$key)]};
-def runner_trust($runner; $sid): {
+def assume_trust($runner; $sid): {
   Sid:$sid,Effect:"Allow",Action:"sts:AssumeRole",
   Principal:{AWS:("arn:aws:iam::"+($runner|account)+":root")},
   Condition:{ArnEquals:{"aws:PrincipalArn":$runner}}
@@ -52,7 +56,7 @@ then . else error("invalid key, environment or role separation") end
        Action:["kms:DescribeKey","kms:GetKeyRotationStatus","kms:EnableKeyRotation"],Resource:"*"},
       {Sid:"SeparateKeyManagementFromCryptography",Effect:"Deny",
        Principal:{AWS:([.custodian,.rotation_admin] + (if has("runner") then [.runner,.trigger] else [] end) +
-         (if has("archive") then [.archive.reader] else [] end))},
+         (if has("archive") then [.archive.reader] + publication_roles else [] end))},
        Action:["kms:Encrypt","kms:Decrypt","kms:ReEncrypt*","kms:GenerateDataKey*"],Resource:"*"},
       {Sid:"ProtectRecoveryKeyAvailability",Effect:"Deny",Principal:{AWS:"*"},
        Action:["kms:DisableKey","kms:ScheduleKeyDeletion","kms:CreateGrant","kms:ReplicateKey","kms:UpdatePrimaryRegion"],Resource:"*"},
@@ -64,7 +68,7 @@ then . else error("invalid key, environment or role separation") end
   recovery_identity_policy:identity_policy($open; $input.key_arn)
 }
 | if $input | has("runner") then . + {
-    recovery_role_runner_trust_statement:runner_trust($input.runner;"AdmitDedicatedRecoveryRunner"),
+    recovery_role_runner_trust_statement:assume_trust($input.runner;"AdmitDedicatedRecoveryRunner"),
     runner_identity_policy:{Version:"2012-10-17",Statement:[
       {Sid:"AssumeOnlyTheRecoveryRole",Effect:"Allow",Action:"sts:AssumeRole",Resource:$input.recoverer}
     ]}
@@ -76,7 +80,7 @@ then . else error("invalid key, environment or role separation") end
     .runner_identity_policy.Statement += [
       {Sid:"AssumeReadOnlyArchiveRole",Effect:"Allow",Action:"sts:AssumeRole",Resource:$archive.reader}] |
     . + {
-      archive_reader_trust_statement:runner_trust($input.runner;"AdmitDedicatedArchiveRunner"),
+      archive_reader_trust_statement:assume_trust($input.runner;"AdmitDedicatedArchiveRunner"),
       archive_reader_identity_policy:{Version:"2012-10-17",Statement:[$read]},
       archive_bucket_policy_statement:($read+{Principal:{AWS:$archive.reader}}),
       archive_location:($archive | {bucket,bucket_owner,generation_sha256,reader_role_arn:.reader}),
@@ -84,4 +88,33 @@ then . else error("invalid key, environment or role separation") end
         ObjectLockEnabled:"Enabled",Rule:{DefaultRetention:{Mode:"COMPLIANCE",Days:$archive.retention_days}}
       }
     }
+  else . end
+| if $input.archive | has("publication") then
+    $input.archive as $archive |
+    $archive.publication as $publisher |
+    ("arn:aws:s3:::"+$archive.bucket) as $bucket |
+    ("generations/"+$archive.generation_sha256+"/") as $prefix |
+    ($bucket+"/"+$prefix+"*") as $scope |
+    [
+      {Sid:"ReadArchiveLockConfiguration",Effect:"Allow",Action:"s3:GetBucketObjectLockConfiguration",Resource:$bucket},
+      {Sid:"ListApprovedArchiveVersions",Effect:"Allow",Action:"s3:ListBucketVersions",Resource:$bucket,
+       Condition:{StringLike:{"s3:prefix":($prefix+"*")}}},
+      {Sid:"PublishAndVerifyApprovedArchive",Effect:"Allow",
+       Action:["s3:PutObject","s3:AbortMultipartUpload","s3:GetObjectVersion","s3:GetObjectRetention"],Resource:$scope},
+      {Sid:"RequireConditionalArchiveCreation",Effect:"Deny",Action:"s3:PutObject",Resource:$scope,
+       Condition:{StringNotEquals:{"s3:if-none-match":"*"},Bool:{"s3:ObjectCreationOperation":"true"}}}
+    ] as $grants |
+    . + {
+      archive_publisher_trust_statement:assume_trust($publisher.host_role;"AdmitDedicatedArchivePublisherHost"),
+      archive_publisher_host_identity_policy:{Version:"2012-10-17",Statement:[
+        {Sid:"AssumeOnlyTheArchivePublisherRole",Effect:"Allow",Action:"sts:AssumeRole",Resource:$publisher.publisher}
+      ]},
+      archive_publisher_identity_policy:{Version:"2012-10-17",Statement:$grants},
+      archive_publisher_bucket_policy_statements:($grants | map(. + {Principal:{AWS:$publisher.publisher}})),
+      archive_incomplete_upload_lifecycle_rule:{
+        ID:"AbortIncompleteRecoveryArchiveUploads",Status:"Enabled",Filter:{Prefix:"generations/"},
+        AbortIncompleteMultipartUpload:{DaysAfterInitiation:1}
+      }
+    } |
+    .archive_location.publisher_role_arn=$publisher.publisher
   else . end

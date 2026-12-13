@@ -74,3 +74,26 @@ that it can read the pinned version after a newer version or delete
 marker is present, and that it cannot list, read the current version,
 write, delete, change retention, or decrypt a recovery capsule.
 [S3 Object Lock and versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html)
+
+## Authorize generation publication
+
+For the dedicated publisher, add `archive.publication` with distinct
+`host_role` and `publisher` role ARNs. The archive publisher host can
+assume only the publication role from this policy. The recovery runner,
+the archive reader and the key users keep their existing grants.
+
+Review the publisher's identity and bucket statements together. They
+scope version discovery, creation, abort, readback and retention checks
+to the approved bucket and generation prefix. Bucket lock configuration
+is readable for preflight. Conditional creation prevents retries from
+writing a new version of an existing object. The policy applies the
+condition at the end of a multipart transfer. The deny on the recovery
+key also covers the publisher and its host.
+[S3 policies for conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html)
+
+The lifecycle output proposes one rule for the dedicated archive bucket.
+It cleans incomplete multipart uploads under `generations/` after one
+day. It has no expiration action for completed objects. Review that rule,
+the expected upload window, retention and storage charges before approving
+provider changes. Exercise conditional write, abort, wrong-version and
+retention cases on isolated data.

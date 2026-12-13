@@ -54,4 +54,42 @@ for invalid in '.archive.reader=.recoverer' '.archive.reader=.trigger' '.archive
   fi
 done
 
+with_publisher() {
+  with_archive | jq '.archive.publication={
+    host_role:"arn:aws:iam::111122223333:role/fixture-publisher-host",
+    publisher:"arn:aws:iam::111122223333:role/fixture-archive-publisher"}'
+}
+with_publisher | jq -e -f "$renderer" | jq -e --slurpfile sample <(with_publisher) '
+  $sample[0] as $input |
+  $input.archive.publication as $publisher |
+  ("arn:aws:s3:::"+$input.archive.bucket) as $bucket |
+  ("generations/"+$input.archive.generation_sha256+"/*") as $prefix |
+  .archive_location.publisher_role_arn==$publisher.publisher and
+  .archive_publisher_trust_statement.Condition.ArnEquals["aws:PrincipalArn"]==$publisher.host_role and
+  ([.archive_publisher_host_identity_policy.Statement[] | [.Action,.Resource]] == [["sts:AssumeRole",$publisher.publisher]]) and
+  all(.runner_identity_policy.Statement[]; .Resource!=$publisher.publisher) and
+  any(.key_policy.Statement[]; .Sid=="SeparateKeyManagementFromCryptography" and .Effect=="Deny" and
+    (.Principal.AWS|index($publisher.publisher)!=null and index($publisher.host_role)!=null)) and
+  (.archive_publisher_identity_policy.Statement as $grants |
+    ([ $grants[] | select(.Effect=="Allow") | .Action | if type=="array" then .[] else . end ] | sort) ==
+      ["s3:AbortMultipartUpload","s3:GetBucketObjectLockConfiguration","s3:GetObjectRetention","s3:GetObjectVersion",
+       "s3:ListBucketVersions","s3:PutObject"] and
+    any($grants[]; .Action=="s3:ListBucketVersions" and .Resource==$bucket and .Condition.StringLike["s3:prefix"]==$prefix) and
+    all($grants[] | select(.Resource!=$bucket); .Resource==($bucket+"/"+$prefix)) and
+    any($grants[]; .Effect=="Deny" and .Action=="s3:PutObject" and
+      .Condition=={StringNotEquals:{"s3:if-none-match":"*"},Bool:{"s3:ObjectCreationOperation":"true"}}) and
+    .archive_publisher_bucket_policy_statements==($grants|map(.+{Principal:{AWS:$publisher.publisher}}))) and
+  .archive_incomplete_upload_lifecycle_rule=={
+    ID:"AbortIncompleteRecoveryArchiveUploads",Status:"Enabled",Filter:{Prefix:"generations/"},
+    AbortIncompleteMultipartUpload:{DaysAfterInitiation:1}}
+' >/dev/null
+for invalid in '.archive.publication.publisher=.archive.reader' '.archive.publication.publisher=.recoverer' \
+  '.archive.publication.host_role=.runner' '.archive.publication.host_role=.archive.publication.publisher' \
+  'del(.archive.publication.host_role)'; do
+  if with_publisher | jq "$invalid" | jq -e -f "$renderer" >/dev/null 2>&1; then
+    printf '%s\n' 'Unsafe archive publication policy input was accepted.' >&2
+    exit 1
+  fi
+done
+
 printf '%s\n' 'Recovery role policy checks passed.'
