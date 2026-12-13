@@ -1,9 +1,11 @@
 def matches($pattern): type=="string" and test($pattern);
 def sha256: matches("\\A[a-f0-9]{64}\\z");
 def instance_id: matches("\\Ai-[a-f0-9]{17}\\z");
+def volume_id: matches("\\Avol-[a-f0-9]{17}\\z");
+def device: matches("\\A/dev/(sd|xvd)[a-z][0-9]*\\z");
 def valid_plan:
   keys==["account_id","ami_id","attempt","existing_instance_id","generation_sha256",
-         "instance_profile_arn","instance_type","kit_sha256","region","role_arn","root_device",
+         "instance_profile_arn","instance_type","journal_device","journal_volume_id","kit_sha256","region","role_arn","root_device",
          "root_gib","schema","security_group_ids","subnet_id"] and .schema==1 and
   (.account_id | matches("\\A[0-9]{12}\\z")) and
   (.ami_id | matches("\\Aami-[a-f0-9]{17}\\z")) and
@@ -12,7 +14,8 @@ def valid_plan:
   (.generation_sha256 | sha256) and (.kit_sha256 | sha256) and
   (.region | matches("\\A[a-z]{2}-[a-z0-9-]+-[0-9]+\\z")) and
   (.instance_type | matches("\\A[a-z][a-z0-9-]+\\.[a-z0-9]+\\z")) and
-  (.root_device | matches("\\A/dev/(sd|xvd)[a-z][0-9]*\\z")) and
+  (.root_device | device) and (.journal_device | device) and .root_device!=.journal_device and
+  (.journal_volume_id | volume_id) and
   (.root_gib | type=="number" and .==floor and .>0 and .<=65536) and
   (.subnet_id | matches("\\Asubnet-[a-f0-9]{17}\\z")) and
   (.security_group_ids | type=="array" and length>0 and .==unique and
@@ -37,13 +40,22 @@ def launch($p; $digest):
                                                         VolumeType:"gp3",VolumeSize:$p.root_gib}}],
    TagSpecifications:[{ResourceType:"instance",Tags:runner_tags($p)},{ResourceType:"volume",Tags:runner_tags($p)}]};
 
-def attached_volume($p; $instance; $response):
-  $response.Volumes as $volumes |
-  ($volumes|length)==1 and
-  ($volumes[0] | .VolumeId==$instance.BlockDeviceMappings[0].Ebs.VolumeId and
-    .Encrypted==true and .Size==$p.root_gib and .VolumeType=="gp3" and .State=="in-use" and
-    (.Attachments | length==1 and (.[0] | .InstanceId==$instance.InstanceId and .Device==$p.root_device and
-      .State=="attached" and .DeleteOnTermination==true)));
+def block_mapping($device; $delete):
+  select(.DeviceName==$device and .Ebs.Status=="attached" and .Ebs.DeleteOnTermination==$delete) |
+  .Ebs.VolumeId | select(volume_id);
+def attached_volume($instance; $id; $device; $delete):
+  select(.VolumeId==$id and .Encrypted==true and .State=="in-use" and
+    .AvailabilityZone==$instance.Placement.AvailabilityZone and
+    (.Attachments | length==1 and (.[0] | .InstanceId==$instance.InstanceId and .Device==$device and
+      .State=="attached" and .DeleteOnTermination==$delete)));
+def verified_volumes($p; $instance; $response):
+  $p.journal_volume_id as $journal |
+  ($instance.BlockDeviceMappings |
+    select(length==2 and any(.[]; block_mapping($p.journal_device;false)==$journal)) |
+    .[] | block_mapping($p.root_device;true) | select(.!=$journal)) as $root |
+  $response.Volumes | select(length==2) |
+  any(.[]; attached_volume($instance;$root;$p.root_device;true) | .Size==$p.root_gib and .VolumeType=="gp3") and
+  any(.[]; attached_volume($instance;$journal;$p.journal_device;false) | .MultiAttachEnabled==false);
 def live_instance($p; $digest):
   . as $instance | (metadata + {State:"applied"}) as $required_metadata |
   .State.Name=="running" and .Architecture=="x86_64" and
@@ -59,9 +71,7 @@ def live_instance($p; $digest):
     .Association==null and (.Ipv6Addresses // [])==[] and
     all(.PrivateIpAddresses[]?; .Association==null) and
     ([.Groups[].GroupId]|sort)==$p.security_group_ids)) and
-  .RootDeviceType=="ebs" and .RootDeviceName==$p.root_device and
-  (.BlockDeviceMappings | length==1 and (.[0] | .DeviceName==$p.root_device and .Ebs.Status=="attached" and
-    .Ebs.DeleteOnTermination==true and (.Ebs.VolumeId|matches("\\Avol-[a-f0-9]{17}\\z"))));
+  .RootDeviceType=="ebs" and .RootDeviceName==$p.root_device;
 def verify($p; $digest; $response):
   $response.profile.InstanceProfile as $profile |
   $response.instances.Reservations as $reservations |
@@ -72,7 +82,7 @@ def verify($p; $digest; $response):
     [$profile.Roles[].Arn]==[$p.role_arn]) and
   ($instances[0] | live_instance($p; $digest) and
     .IamInstanceProfile=={Arn:$p.instance_profile_arn,Id:$profile.InstanceProfileId} and
-    attached_volume($p; .; $response.volumes));
+    verified_volumes($p; .; $response.volumes));
 
 if ($plan | valid_plan) then
   if $mode=="render" and $plan.existing_instance_id==null then launch($plan; $token)

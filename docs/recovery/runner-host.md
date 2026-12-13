@@ -12,7 +12,8 @@ Copy the [synthetic plan](runner-host-plan.example.json) to a private operator
 directory. Fill in the approved account, region, subnet, security groups,
 instance profile and role. Use the role approved for [recovery and archive
 access](kms-policy.md). Bind the exact Linux AMD64 AMI, instance type, EBS root
-device and disk size, and the reviewed runner kit and generation digests.
+device and disk size, the retained journal volume and its attachment device,
+and the reviewed runner kit and generation digests.
 Check the AMI owner and its root disk layout in the approved account. Confirm
 that the subnet and security groups provide the private route to the runner
 and allow only the approved recovery traffic. Check that the subnet leaves
@@ -29,7 +30,8 @@ bash scripts/recovery-runner-host.sh render "$PRIVATE_PLAN" >"$NEW_REQUEST"
 
 The request describes one private instance with an encrypted gp3 root disk
 and IMDSv2. It uses the canonical plan digest as the EC2 client token and
-tags the instance and volume with the attempt, generation and runner kit.
+tags the instance and root volume with the attempt, generation and runner
+kit. EC2 can remove the root disk when it terminates the runner.
 The image supplies the reviewed host configuration. The request has no SSH
 key pair or user data.
 
@@ -42,11 +44,35 @@ region, subnet and unchanged request. EC2 treats the client token as zonal
 when the request specifies a subnet. A changed scope requires fresh approval.
 [EC2 idempotency](https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-idempotency.html) · [EC2 launch request](https://docs.aws.amazon.com/cli/latest/reference/ec2/run-instances.html) · [EC2 metadata settings](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-IMDS-new-instances.html)
 
+## Retain the journal across runner replacement
+
+Use an existing approved encrypted EBS volume for the journal. If none is
+available, include the volume and its storage charges in the rehearsal
+approval. The plan binds the exact EBS volume and attachment device. Check
+that the volume is in the runner's Availability Zone with Multi-Attach
+disabled. Before attaching it under the approved scope, verify that it has
+no attachments. Check that the completed attachment has
+`DeleteOnTermination=false`. Mount the approved filesystem at
+`/var/lib/platform-recovery` by its filesystem UUID. Match the guest device
+to the approved EBS volume ID before applying the host configuration.
+[Attach EBS volumes](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-attaching-volume.html) · [Preserve EBS data on termination](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/preserving-volumes-on-termination.html)
+
+For replacement, close the old request listener and wait for or stop
+active workers. Verify the journal has no writer, unmount the filesystem,
+and verify the volume is detached before attaching it to the approved
+replacement in the same Availability Zone. Keep the runner's numeric user
+and group IDs consistent by using the approved image with the service
+accounts already created. Read back the mounted filesystem and its
+preserved state before restoring trigger access.
+Retain the journal across the rehearsal until the cleanup owner authorizes
+an explicit disposition for that volume.
+
 ## Verify the resulting host
 
 Using approved reads, save `sts get-caller-identity`, `ec2 describe-instances`
 for the exact instance, `iam get-instance-profile` for the expected profile
-and `ec2 describe-volumes` for its root volume. Keep the provider responses
+and `ec2 describe-volumes` for both the root and retained journal volumes.
+Keep the provider responses
 in the private operator directory. Combine the unmodified JSON responses
 for the offline verifier.
 
@@ -60,10 +86,13 @@ bash scripts/recovery-runner-host.sh verify "$PRIVATE_PLAN" "$NEW_PRIVATE_READBA
 
 The verifier checks the account, original launch token and tags or exact
 existing instance ID, private interface and security groups, applied metadata
-settings, expected profile and role, and the encrypted root volume attached
-to that instance. The receipt exposes only the verified plan digest.
+settings, expected profile and role, and both encrypted volumes attached
+to that instance in the same Availability Zone. It checks that EC2 will
+retain the journal and that it has exactly one attachment. The receipt
+exposes only the verified plan digest.
 The synthetic fixture exercises both runner paths and rejects mismatched
-account, role, network, metadata and disk readbacks. The AWS CLI accepted
+account, role, network, metadata and disk readbacks, including a stale
+journal attachment after runner replacement. The AWS CLI accepted
 the rendered request in output-skeleton mode in a network-disabled Linux
 namespace.
 

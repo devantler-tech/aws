@@ -34,7 +34,8 @@ refuses() {
   grep -Fxq RECOVERY_RUNNER_HOST=REFUSED "$temp/verdict"
 }
 for patch in '.extra="unsafe"' '.role_arn|="arn:aws:iam::111122223334:role/invalid"' \
-  '.security_group_ids+=.security_group_ids' '.root_gib=0'; do
+  '.security_group_ids+=.security_group_ids' '.root_gib=0' '.journal_device=.root_device' \
+  '.journal_volume_id="vol-unknown"'; do
   jq "$patch" "$plan" >"$temp/bad-plan.json"
   refuses render "$temp/bad-plan.json"
 done
@@ -42,27 +43,34 @@ done
 jq -nc --slurpfile p "$plan" --slurpfile r "$request" '
   $p[0] as $p | $r[0] as $r |
   "i-0123456789abcdef0" as $instance | "vol-0123456789abcdef0" as $volume |
-  "AIPARECOVERYRUNNER" as $profile |
+  "AIPARECOVERYRUNNER" as $profile | ($p.region+"a") as $zone |
   {identity:{Account:$p.account_id},
    profile:{InstanceProfile:{Arn:$p.instance_profile_arn,InstanceProfileId:$profile,Roles:[{Arn:$p.role_arn}]}},
    instances:{Reservations:[{OwnerId:$p.account_id,Instances:[{
      InstanceId:$instance,State:{Name:"running"},ImageId:$p.ami_id,Architecture:"x86_64",InstanceType:$p.instance_type,
-     Placement:{AvailabilityZone:($p.region+"a")},SubnetId:$p.subnet_id,ClientToken:$r.ClientToken,
+     Placement:{AvailabilityZone:$zone},SubnetId:$p.subnet_id,ClientToken:$r.ClientToken,
      Tags:$r.TagSpecifications[0].Tags,IamInstanceProfile:{Arn:$p.instance_profile_arn,Id:$profile},
      MetadataOptions:($r.MetadataOptions + {State:"applied",HttpProtocolIpv4:"enabled"}),
      NetworkInterfaces:[{SubnetId:$p.subnet_id,Attachment:{DeviceIndex:0,DeleteOnTermination:true},
                          Ipv6Addresses:[],Groups:($p.security_group_ids|map({GroupId:.}))}],
      RootDeviceType:"ebs",RootDeviceName:$p.root_device,
-     BlockDeviceMappings:[{DeviceName:$p.root_device,Ebs:{VolumeId:$volume,Status:"attached",DeleteOnTermination:true}}]
+     BlockDeviceMappings:[{DeviceName:$p.root_device,Ebs:{VolumeId:$volume,Status:"attached",DeleteOnTermination:true}},
+       {DeviceName:$p.journal_device,Ebs:{VolumeId:$p.journal_volume_id,Status:"attached",DeleteOnTermination:false}}]
    }]}]},
    volumes:{Volumes:[{VolumeId:$volume,Encrypted:true,Size:$p.root_gib,VolumeType:"gp3",State:"in-use",
-                      Attachments:[{InstanceId:$instance,Device:$p.root_device,State:"attached",DeleteOnTermination:true}]}]}}
+     AvailabilityZone:$zone,Attachments:[{InstanceId:$instance,Device:$p.root_device,State:"attached",DeleteOnTermination:true}]},
+    {VolumeId:$p.journal_volume_id,Encrypted:true,State:"in-use",AvailabilityZone:$zone,MultiAttachEnabled:false,
+     Attachments:[{InstanceId:$instance,Device:$p.journal_device,State:"attached",DeleteOnTermination:false}]}]}}
 ' >"$temp/readback.json"
 expected=$(jq -ncS --arg token "$token" '{plan_sha256:$token,status:"runner_host_verified"}')
 [[ $(bash "$runner" verify "$plan" "$temp/readback.json") == "$expected" ]]
 
 for patch in '.identity.Account="111122223334"' '.profile.InstanceProfile.Roles[0].Arn+="x"' \
   '.volumes.Volumes[0].Encrypted=false' '.volumes.Volumes[0].Attachments[0].InstanceId="i-2123456789abcdef0"' \
+  '.volumes.Volumes |= .[:1]' '.volumes.Volumes[1].MultiAttachEnabled=true' '.volumes.Volumes[1].Encrypted=false' \
+  '.volumes.Volumes[1].AvailabilityZone="eu-central-1b"' '.volumes.Volumes[1].Attachments[0].DeleteOnTermination=true' \
+  '.volumes.Volumes[1].Attachments+=.volumes.Volumes[1].Attachments' '.volumes.Volumes[1].VolumeId="vol-2123456789abcdef0"' \
+  '.instances.Reservations[0].Instances[0].BlockDeviceMappings[1].Ebs.DeleteOnTermination=true' \
   '.instances.Reservations[0].Instances[0].IamInstanceProfile.Id+="X"' \
   '.instances.Reservations[0].Instances[0].Architecture="arm64"' \
   '.instances.Reservations[0].Instances[0].Placement.AvailabilityZone="eu-west-1a"' \
@@ -84,6 +92,17 @@ refuses render "$temp/existing-plan.json"
 refuses verify "$plan" "$temp/existing-readback.json"
 bash "$runner" verify "$temp/existing-plan.json" "$temp/existing-readback.json" |
   jq -e --arg initial "$token" '.status=="runner_host_verified" and .plan_sha256!=$initial' >/dev/null
+
+# The retained volume can be admitted on a separately approved replacement,
+# and its old attachment can never establish ownership of the new runner.
 jq '.existing_instance_id="i-1123456789abcdef0"' "$plan" >"$temp/existing-plan.json"
+jq '(.instances.Reservations[0].Instances[0].InstanceId,.volumes.Volumes[0].Attachments[0].InstanceId,
+    .volumes.Volumes[1].Attachments[0].InstanceId)="i-1123456789abcdef0"' \
+  "$temp/existing-readback.json" >"$temp/replaced-readback.json"
+bash "$runner" verify "$temp/existing-plan.json" "$temp/replaced-readback.json" |
+  jq -e '.status=="runner_host_verified"' >/dev/null
+jq '.volumes.Volumes[1].Attachments[0].InstanceId="i-0123456789abcdef0"' \
+  "$temp/replaced-readback.json" >"$temp/stale-attachment.json"
+refuses verify "$temp/existing-plan.json" "$temp/stale-attachment.json"
 refuses verify "$temp/existing-plan.json" "$temp/existing-readback.json"
 printf '%s\n' 'Runner host launch and readback checks passed with synthetic provider data.'

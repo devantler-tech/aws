@@ -13,5 +13,7 @@
   "subnet_id": "subnet-0123456789abcdef0",
   "security_group_ids": ["sg-0123456789abcdef0"],
   "root_device": "/dev/sda1",
-  "root_gib": 64
+  "root_gib": 64,
+  "journal_device": "/dev/sdf",
+  "journal_volume_id": "vol-1123456789abcdef0"
 }
