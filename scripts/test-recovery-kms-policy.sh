@@ -29,25 +29,33 @@ for invalid in '.trigger=.runner' '.runner=.recoverer' 'del(.runner)'; do
 done
 
 with_archive() {
-  jq '.archive={bucket:"fixture-recovery-archive",bucket_owner:"111122223333",generation_sha256:("a"*64),
+  jq '.archive={bucket:"fixture-recovery-archive",bucket_owner:"111122223333",
     reader:"arn:aws:iam::111122223333:role/fixture-archive-reader",retention_days:90}' "$example"
 }
 with_archive | jq -e -f "$renderer" | jq -e --slurpfile sample <(with_archive) '
   $sample[0] as $input |
+  ["sts:AssumeRole","sts:SetSourceIdentity"] as $actions |
+  {StringLike:{"sts:SourceIdentity":("?"*64)}} as $constraint |
   ([.archive_reader_identity_policy.Statement[].Action] == ["s3:GetObjectVersion"]) and
   (.archive_reader_identity_policy.Statement[0].Resource ==
-    ("arn:aws:s3:::"+$input.archive.bucket+"/generations/"+$input.archive.generation_sha256+"/*")) and
-  .archive_bucket_policy_statement.Principal.AWS == $input.archive.reader and
+    ("arn:aws:s3:::"+$input.archive.bucket+"/generations/${aws:SourceIdentity}/*")) and
+  .archive_reader_identity_policy.Statement[0].Condition.StringEquals["s3:ResourceAccount"] == $input.archive.bucket_owner and
+  .archive_bucket_policy_statement==(.archive_reader_identity_policy.Statement[0]+{Principal:{AWS:$input.archive.reader}}) and
   .archive_location.bucket_owner == $input.archive.bucket_owner and
   .archive_location.reader_role_arn == $input.archive.reader and
-  .archive_reader_trust_statement.Condition.ArnEquals["aws:PrincipalArn"] == $input.runner and
-  ([.runner_identity_policy.Statement[].Resource] == [$input.recoverer,$input.archive.reader]) and
+  (.archive_location | has("generation_sha256") | not) and
+  .archive_reader_trust_statement.Action==$actions and
+  .archive_reader_trust_statement.Condition==($constraint+{ArnEquals:{"aws:PrincipalArn":$input.runner}}) and
+  .runner_identity_policy.Statement==[
+    {Sid:"AssumeOnlyTheRecoveryRole",Effect:"Allow",Action:"sts:AssumeRole",Resource:$input.recoverer},
+    {Sid:"AssumeReadOnlyArchiveRole",Effect:"Allow",Action:$actions,Resource:$input.archive.reader,Condition:$constraint}
+  ] and
   any(.key_policy.Statement[]; .Sid=="SeparateKeyManagementFromCryptography" and
     .Effect=="Deny" and (.Principal.AWS|index($input.archive.reader)!=null)) and
   .archive_object_lock_configuration.Rule.DefaultRetention == {Mode:"COMPLIANCE",Days:90}
 ' >/dev/null
 for invalid in '.archive.reader=.recoverer' '.archive.reader=.trigger' '.archive.reader=.runner' \
-  '.archive.generation_sha256="*"' '.archive.bucket="fixture/*"' '.archive.retention_days=0' 'del(.runner,.trigger)'; do
+  '.archive.generation_sha256=("a"*64)' '.archive.bucket="fixture/*"' '.archive.retention_days=0' 'del(.runner,.trigger)'; do
   if with_archive | jq "$invalid" | jq -e -f "$renderer" >/dev/null 2>&1; then
     printf '%s\n' 'Unsafe archive role policy input was accepted.' >&2
     exit 1
@@ -63,10 +71,15 @@ with_publisher | jq -e -f "$renderer" | jq -e --slurpfile sample <(with_publishe
   $sample[0] as $input |
   $input.archive.publication as $publisher |
   ("arn:aws:s3:::"+$input.archive.bucket) as $bucket |
-  ("generations/"+$input.archive.generation_sha256+"/*") as $prefix |
+  "generations/${aws:SourceIdentity}/*" as $prefix |
+  ["sts:AssumeRole","sts:SetSourceIdentity"] as $actions |
+  {StringLike:{"sts:SourceIdentity":("?"*64)}} as $constraint |
   .archive_location.publisher_role_arn==$publisher.publisher and
-  .archive_publisher_trust_statement.Condition.ArnEquals["aws:PrincipalArn"]==$publisher.host_role and
-  ([.archive_publisher_host_identity_policy.Statement[] | [.Action,.Resource]] == [["sts:AssumeRole",$publisher.publisher]]) and
+  .archive_publisher_trust_statement.Action==$actions and
+  .archive_publisher_trust_statement.Condition==($constraint+{ArnEquals:{"aws:PrincipalArn":$publisher.host_role}}) and
+  .archive_publisher_host_identity_policy.Statement==[
+    {Sid:"AssumeOnlyTheArchivePublisherRole",Effect:"Allow",Action:$actions,Resource:$publisher.publisher,Condition:$constraint}
+  ] and
   all(.runner_identity_policy.Statement[]; .Resource!=$publisher.publisher) and
   any(.key_policy.Statement[]; .Sid=="SeparateKeyManagementFromCryptography" and .Effect=="Deny" and
     (.Principal.AWS|index($publisher.publisher)!=null and index($publisher.host_role)!=null)) and
@@ -75,6 +88,7 @@ with_publisher | jq -e -f "$renderer" | jq -e --slurpfile sample <(with_publishe
       ["s3:AbortMultipartUpload","s3:GetBucketObjectLockConfiguration","s3:GetObjectRetention","s3:GetObjectVersion",
        "s3:ListBucketVersions","s3:PutObject"] and
     any($grants[]; .Action=="s3:ListBucketVersions" and .Resource==$bucket and .Condition.StringLike["s3:prefix"]==$prefix) and
+    all($grants[] | select(.Effect=="Allow"); .Condition.StringEquals["s3:ResourceAccount"]==$input.archive.bucket_owner) and
     all($grants[] | select(.Resource!=$bucket); .Resource==($bucket+"/"+$prefix)) and
     any($grants[]; .Effect=="Deny" and .Action=="s3:PutObject" and
       .Condition=={StringNotEquals:{"s3:if-none-match":"*"},Bool:{"s3:ObjectCreationOperation":"true"}}) and

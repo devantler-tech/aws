@@ -51,17 +51,19 @@ require approval. This example lives outside the reconciled tenant.
 
 To review the runner's archive access in the same ceremony, include
 `runner` and `trigger` and add an `archive` object with the approved
-`bucket`, `bucket_owner`, `generation_sha256`, distinct IAM `reader`
-role ARN, and approved `retention_days`. The reader must differ from
+`bucket`, `bucket_owner`, distinct IAM `reader` role ARN, and approved
+`retention_days`. The reader must differ from
 all the KMS roles, the runner instance profile and the trigger.
 
 The renderer emits an archive reader identity policy and a separate
-bucket-policy statement scoped to `s3:GetObjectVersion` for exactly the
-approved generation prefix. It emits the runner-to-reader trust and
-adds only that role to the runner's AssumeRole policy. The recovery key
-policy also denies cryptographic operations to the archive reader.
-The runner's archive descriptor includes the expected bucket account
-from `archive_location`. [Versioned S3 reads and required permissions](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html)
+bucket-policy statement scoped to `s3:GetObjectVersion` in the approved
+bucket account. The role trust requires the dedicated runner and a
+64-character STS source identity. The runner supplies the signed
+generation's digest. The S3 policy resolves that source identity to
+one generation prefix for the session. The recovery key policy denies
+cryptographic operations to the archive reader. The runner's archive
+descriptor includes the expected bucket account from `archive_location`.
+[AWS STS source identity](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_monitor.html) · [Versioned S3 reads and required permissions](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html)
 
 `archive_object_lock_configuration` is a reviewable COMPLIANCE retention
 proposal for the designated archive bucket. Before adoption, confirm the
@@ -71,8 +73,10 @@ authorization. The archive custodian verifies the retention and exact
 version of each published object before distributing the receipt. Keep
 the archive reader outside the publisher and retention policies. Test
 that it can read the pinned version after a newer version or delete
-marker is present, and that it cannot list, read the current version,
-write, delete, change retention, or decrypt a recovery capsule.
+marker is present. Verify denial for an assume request without the
+source identity and for a version read under a different generation
+prefix using the same session. Also exercise denial for list, current
+version read, write, delete, retention change and capsule decryption.
 [S3 Object Lock and versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html)
 
 ## Authorize generation publication
@@ -84,8 +88,10 @@ the archive reader and the key users keep their existing grants.
 
 Review the publisher's identity and bucket statements together. They
 scope version discovery, creation, abort, readback and retention checks
-to the approved bucket and generation prefix. Bucket lock configuration
-is readable for preflight. Conditional creation prevents retries from
+to the approved bucket account and the generation prefix corresponding
+to the publisher's STS source identity. Use the same reviewed policies
+for subsequent generations. Bucket lock configuration is readable
+for preflight. Conditional creation prevents retries from
 writing a new version of an existing object. The policy applies the
 condition at the end of a multipart transfer. The deny on the recovery
 key also covers the publisher and its host.

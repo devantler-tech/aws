@@ -9,12 +9,11 @@ def principals: [.custodian,.packager,.recoverer,.rotation_admin] +
   (if has("runner") then [.runner,.trigger] else [] end) +
   (if has("archive") then [.archive.reader] + publication_roles else [] end);
 def archive:
-  ["bucket","bucket_owner","generation_sha256","reader","retention_days"] as $names |
+  ["bucket","bucket_owner","reader","retention_days"] as $names |
   type=="object" and (keys==$names or
     (keys==($names+["publication"]|sort) and (.publication|type=="object" and keys==["host_role","publisher"]))) and
   (.bucket | type=="string" and test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z")) and
   (.bucket_owner | type=="string" and test("\\A[0-9]{12}\\z")) and
-  (.generation_sha256 | type=="string" and test("\\A[a-f0-9]{64}\\z")) and
   (.retention_days | type=="number" and .==floor and .>=1 and .<=36500);
 def context($environment): {
   StringEquals: {
@@ -34,6 +33,15 @@ def assume_trust($runner; $sid): {
   Principal:{AWS:("arn:aws:iam::"+($runner|account)+":root")},
   Condition:{ArnEquals:{"aws:PrincipalArn":$runner}}
 };
+def archive_actions: ["sts:AssumeRole","sts:SetSourceIdentity"];
+def archive_assume_condition: {StringLike:{"sts:SourceIdentity":("?"*64)}};
+def archive_assume_permission($target; $sid): {
+  Sid:$sid,Effect:"Allow",Action:archive_actions,Resource:$target,Condition:archive_assume_condition
+};
+def archive_trust($host; $sid):
+  assume_trust($host;$sid) | .Action=archive_actions | .Condition+=archive_assume_condition;
+def archive_prefix: "generations/${aws:SourceIdentity}/";
+def archive_bucket_condition($owner): {StringEquals:{"s3:ResourceAccount":$owner}};
 
 if type == "object" and (keys == base_keys or keys == (base_keys + ["runner","trigger"]) or
     (keys == (base_keys + ["archive","runner","trigger"]|sort) and (.archive|archive))) and
@@ -75,15 +83,16 @@ then . else error("invalid key, environment or role separation") end
   } else . end
 | if $input | has("archive") then
     $input.archive as $archive |
-    ("arn:aws:s3:::"+$archive.bucket+"/generations/"+$archive.generation_sha256+"/*") as $scope |
-    {Sid:"ReadApprovedArchiveVersions",Effect:"Allow",Action:"s3:GetObjectVersion",Resource:$scope} as $read |
+    ("arn:aws:s3:::"+$archive.bucket+"/"+archive_prefix+"*") as $scope |
+    {Sid:"ReadApprovedArchiveVersions",Effect:"Allow",Action:"s3:GetObjectVersion",Resource:$scope,
+     Condition:archive_bucket_condition($archive.bucket_owner)} as $read |
     .runner_identity_policy.Statement += [
-      {Sid:"AssumeReadOnlyArchiveRole",Effect:"Allow",Action:"sts:AssumeRole",Resource:$archive.reader}] |
+      archive_assume_permission($archive.reader;"AssumeReadOnlyArchiveRole")] |
     . + {
-      archive_reader_trust_statement:assume_trust($input.runner;"AdmitDedicatedArchiveRunner"),
+      archive_reader_trust_statement:archive_trust($input.runner;"AdmitDedicatedArchiveRunner"),
       archive_reader_identity_policy:{Version:"2012-10-17",Statement:[$read]},
       archive_bucket_policy_statement:($read+{Principal:{AWS:$archive.reader}}),
-      archive_location:($archive | {bucket,bucket_owner,generation_sha256,reader_role_arn:.reader}),
+      archive_location:($archive | {bucket,bucket_owner,reader_role_arn:.reader}),
       archive_object_lock_configuration:{
         ObjectLockEnabled:"Enabled",Rule:{DefaultRetention:{Mode:"COMPLIANCE",Days:$archive.retention_days}}
       }
@@ -93,21 +102,24 @@ then . else error("invalid key, environment or role separation") end
     $input.archive as $archive |
     $archive.publication as $publisher |
     ("arn:aws:s3:::"+$archive.bucket) as $bucket |
-    ("generations/"+$archive.generation_sha256+"/") as $prefix |
+    archive_prefix as $prefix |
     ($bucket+"/"+$prefix+"*") as $scope |
+    archive_bucket_condition($archive.bucket_owner) as $owner |
     [
-      {Sid:"ReadArchiveLockConfiguration",Effect:"Allow",Action:"s3:GetBucketObjectLockConfiguration",Resource:$bucket},
+      {Sid:"ReadArchiveLockConfiguration",Effect:"Allow",Action:"s3:GetBucketObjectLockConfiguration",Resource:$bucket,
+       Condition:($owner+{Null:{"aws:SourceIdentity":"false"}})},
       {Sid:"ListApprovedArchiveVersions",Effect:"Allow",Action:"s3:ListBucketVersions",Resource:$bucket,
-       Condition:{StringLike:{"s3:prefix":($prefix+"*")}}},
+       Condition:($owner+{StringLike:{"s3:prefix":($prefix+"*")}})},
       {Sid:"PublishAndVerifyApprovedArchive",Effect:"Allow",
-       Action:["s3:PutObject","s3:AbortMultipartUpload","s3:GetObjectVersion","s3:GetObjectRetention"],Resource:$scope},
+       Action:["s3:PutObject","s3:AbortMultipartUpload","s3:GetObjectVersion","s3:GetObjectRetention"],Resource:$scope,
+       Condition:$owner},
       {Sid:"RequireConditionalArchiveCreation",Effect:"Deny",Action:"s3:PutObject",Resource:$scope,
        Condition:{StringNotEquals:{"s3:if-none-match":"*"},Bool:{"s3:ObjectCreationOperation":"true"}}}
     ] as $grants |
     . + {
-      archive_publisher_trust_statement:assume_trust($publisher.host_role;"AdmitDedicatedArchivePublisherHost"),
+      archive_publisher_trust_statement:archive_trust($publisher.host_role;"AdmitDedicatedArchivePublisherHost"),
       archive_publisher_host_identity_policy:{Version:"2012-10-17",Statement:[
-        {Sid:"AssumeOnlyTheArchivePublisherRole",Effect:"Allow",Action:"sts:AssumeRole",Resource:$publisher.publisher}
+        archive_assume_permission($publisher.publisher;"AssumeOnlyTheArchivePublisherRole")
       ]},
       archive_publisher_identity_policy:{Version:"2012-10-17",Statement:$grants},
       archive_publisher_bucket_policy_statements:($grants | map(. + {Principal:{AWS:$publisher.publisher}})),
