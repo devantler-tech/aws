@@ -46,3 +46,31 @@ organization controls. Provider-side verification and resource creation each
 require approval. This example lives outside the reconciled tenant.
 
 [AWS KMS access guidance](https://docs.aws.amazon.com/prescriptive-guidance/latest/aws-kms-best-practices/access.html) · [AWS CLI instance role credentials](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-metadata.html)
+
+## Authorize reads from the independent S3 archive
+
+To review the runner's archive access in the same ceremony, include
+`runner` and `trigger` and add an `archive` object with the approved
+`bucket`, `bucket_owner`, `generation_sha256`, distinct IAM `reader`
+role ARN, and approved `retention_days`. The reader must differ from
+all the KMS roles, the runner instance profile and the trigger.
+
+The renderer emits an archive reader identity policy and a separate
+bucket-policy statement scoped to `s3:GetObjectVersion` for exactly the
+approved generation prefix. It emits the runner-to-reader trust and
+adds only that role to the runner's AssumeRole policy. The recovery key
+policy also denies cryptographic operations to the archive reader.
+The runner's archive descriptor includes the expected bucket account
+from `archive_location`. [Versioned S3 reads and required permissions](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html)
+
+`archive_object_lock_configuration` is a reviewable COMPLIANCE retention
+proposal for the designated archive bucket. Before adoption, confirm the
+approved retention period, ownership, encryption mode and effects on the
+existing bucket. Enable or change Object Lock only with separate
+authorization. The archive custodian verifies the retention and exact
+version of each published object before distributing the receipt. Keep
+the archive reader outside the publisher and retention policies. Test
+that it can read the pinned version after a newer version or delete
+marker is present, and that it cannot list, read the current version,
+write, delete, change retention, or decrypt a recovery capsule.
+[S3 Object Lock and versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html)

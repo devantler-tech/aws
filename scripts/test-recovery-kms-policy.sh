@@ -28,4 +28,30 @@ for invalid in '.trigger=.runner' '.runner=.recoverer' 'del(.runner)'; do
   fi
 done
 
+with_archive() {
+  jq '.archive={bucket:"fixture-recovery-archive",bucket_owner:"111122223333",generation_sha256:("a"*64),
+    reader:"arn:aws:iam::111122223333:role/fixture-archive-reader",retention_days:90}' "$example"
+}
+with_archive | jq -e -f "$renderer" | jq -e --slurpfile sample <(with_archive) '
+  $sample[0] as $input |
+  ([.archive_reader_identity_policy.Statement[].Action] == ["s3:GetObjectVersion"]) and
+  (.archive_reader_identity_policy.Statement[0].Resource ==
+    ("arn:aws:s3:::"+$input.archive.bucket+"/generations/"+$input.archive.generation_sha256+"/*")) and
+  .archive_bucket_policy_statement.Principal.AWS == $input.archive.reader and
+  .archive_location.bucket_owner == $input.archive.bucket_owner and
+  .archive_location.reader_role_arn == $input.archive.reader and
+  .archive_reader_trust_statement.Condition.ArnEquals["aws:PrincipalArn"] == $input.runner and
+  ([.runner_identity_policy.Statement[].Resource] == [$input.recoverer,$input.archive.reader]) and
+  any(.key_policy.Statement[]; .Sid=="SeparateKeyManagementFromCryptography" and
+    .Effect=="Deny" and (.Principal.AWS|index($input.archive.reader)!=null)) and
+  .archive_object_lock_configuration.Rule.DefaultRetention == {Mode:"COMPLIANCE",Days:90}
+' >/dev/null
+for invalid in '.archive.reader=.recoverer' '.archive.reader=.trigger' '.archive.reader=.runner' \
+  '.archive.generation_sha256="*"' '.archive.bucket="fixture/*"' '.archive.retention_days=0' 'del(.runner,.trigger)'; do
+  if with_archive | jq "$invalid" | jq -e -f "$renderer" >/dev/null 2>&1; then
+    printf '%s\n' 'Unsafe archive role policy input was accepted.' >&2
+    exit 1
+  fi
+done
+
 printf '%s\n' 'Recovery role policy checks passed.'
