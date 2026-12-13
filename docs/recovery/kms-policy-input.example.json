@@ -4,5 +4,7 @@
   "custodian": "arn:aws:iam::111122223333:role/example-policy-custodian",
   "rotation_admin": "arn:aws:iam::111122223333:role/example-key-rotation",
   "packager": "arn:aws:iam::111122223333:role/example-recovery-packager",
-  "recoverer": "arn:aws:iam::111122223333:role/example-recovery-operator"
+  "recoverer": "arn:aws:iam::111122223333:role/example-recovery-operator",
+  "runner": "arn:aws:iam::111122223333:role/example-recovery-instance",
+  "trigger": "arn:aws:iam::111122223333:role/example-recovery-requester"
 }
