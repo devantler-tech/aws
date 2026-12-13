@@ -50,7 +50,9 @@ jobs:
         # is validate-crossplane-schemas below.
         run: kubectl kustomize deploy/ > /dev/null
       - name: Validate recovery runner policy boundaries
-        run: bash scripts/test-recovery-kms-policy.sh
+        run: |
+          bash scripts/test-recovery-kms-policy.sh
+          bash scripts/test-recovery-runner-host.sh
 
   validate-crossplane-schemas:
     name: 🧩 Validate Crossplane schemas

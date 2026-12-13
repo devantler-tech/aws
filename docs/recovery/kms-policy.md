@@ -35,6 +35,8 @@ Configure the approved runner's named AWS profile with the recovery role
 ARN and `credential_source = Ec2InstanceMetadata`. Require IMDSv2 on the
 instance, and verify in the isolated rehearsal that the agent's trigger
 principal cannot assume the role, read runner credentials or decrypt.
+Use the [runner host plan](runner-host.md) to verify an existing instance
+or prepare the request for a separately authorized rehearsal runner.
 The key policy and both IAM policy attachments need separate approval.
 The activation path needs independent AWS IAM administration because the
 tenant controller runs on Platform.

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "account_id": "111122223333",
+  "region": "eu-central-1",
+  "attempt": "dr-rehearsal-a",
+  "generation_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "kit_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "existing_instance_id": null,
+  "ami_id": "ami-0123456789abcdef0",
+  "instance_type": "m7i.large",
+  "instance_profile_arn": "arn:aws:iam::111122223333:instance-profile/recovery-fixture",
+  "role_arn": "arn:aws:iam::111122223333:role/recovery-fixture",
+  "subnet_id": "subnet-0123456789abcdef0",
+  "security_group_ids": ["sg-0123456789abcdef0"],
+  "root_device": "/dev/sda1",
+  "root_gib": 64
+}
