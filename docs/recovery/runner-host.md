@@ -6,6 +6,48 @@ can request a recovery stage through the runner. A separate AWS operator owns
 the instance, networking and instance profile.
 [Independent Platform runbook](https://github.com/devantler-tech/platform/blob/17191e12f3644a5e66f7d66fbac9442ed69f0e57/docs/dr/independent-recovery.md)
 
+## Prepare the isolated network
+
+Reuse a private subnet and security group when the operator can verify the
+required route and traffic controls. If none are available, review the
+[rehearsal network template](runner-network.cfn.yaml) offline.
+
+```sh
+cfn-lint -r eu-central-1 -t docs/recovery/runner-network.cfn.yaml
+```
+
+Choose a private `/24` that does not overlap Platform, Hetzner, the tunnel,
+or Kubernetes pod and service networks. Bind the approved AWS account, region,
+Availability Zone and Hetzner gateway public IPv4 `/32` and UDP port in the
+private plan. Include the NAT gateway, public IPv4 address, expected data
+charges, rehearsal window and exact cleanup owner in the approval. Keep the
+gateway's WireGuard ingress closed while allocating its approved public
+address. After AWS approval, create and review a CloudFormation change set in
+the direct operator session. Execute only the reviewed change set under that
+approval.
+[NAT and address pricing](https://aws.amazon.com/vpc/pricing/)
+
+The private subnet routes outbound traffic through one NAT gateway in the
+same Availability Zone. The runner security group has no ingress and allows
+IPv4 TCP 443 and UDP to the single approved tunnel peer. Enforce permitted TLS
+destinations and link-local metadata access on the host. The runner initiates
+the WireGuard session. Verify the trigger reaches only the restricted listener
+through the approved private route and that public ingress is closed before
+granting trigger access. The network template supplies routing and the
+security group. The runner and gateway host configurations supply the tunnel
+and the listener.
+[NAT gateway behavior](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html) · [Link-local access](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-instance-addressing.html)
+
+Record `RunnerSubnetId` and `RunnerSecurityGroupId` in the host plan. Compare
+`AvailabilityZone` with the journal volume. Open WireGuard on the gateway
+only to the approved `NatPublicIpv4` after reading it from the stack outputs.
+Keep stack outputs in the private approval record. This layout uses a single
+Availability Zone and serves the isolated rehearsal. Before cleanup, remove
+the approved rehearsal runner and confirm
+that its journal has the approved disposition. Then remove the run-owned
+network stack and verify that the NAT gateway and public IPv4 allocation are
+gone. For a reused network, record the resources as retained.
+
 ## Bind the runner to the approved plan
 
 Copy the [synthetic plan](runner-host-plan.example.json) to a private operator

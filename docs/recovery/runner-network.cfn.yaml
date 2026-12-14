@@ -1,0 +1,135 @@
+---
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private IPv4 network for the isolated recovery runner.
+
+Parameters:
+  VpcCidr:
+    Type: String
+    Description: Approved non-overlapping private 10.x.y.0/24 network.
+    AllowedPattern: '^10[.][0-9]{1,3}[.][0-9]{1,3}[.]0/24$'
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Description: Approved Availability Zone for the subnets and journal.
+  RecoveryGatewayCidr:
+    Type: String
+    Description: Approved public IPv4 /32 for the rehearsal gateway.
+    AllowedPattern: '^([0-9]{1,3}[.]){3}[0-9]{1,3}/32$'
+  RecoveryGatewayPort:
+    Type: Number
+    Description: Approved WireGuard UDP port on the rehearsal gateway.
+    Default: 51820
+    MinValue: 1
+    MaxValue: 65535
+
+Resources:
+  RunnerVpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref RunnerVpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref RunnerVpc
+      AvailabilityZone: !Ref AvailabilityZone
+      CidrBlock: !Select [0, !Cidr [!Ref VpcCidr, 2, 6]]
+      MapPublicIpOnLaunch: false
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref RunnerVpc
+
+  PublicSubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  NatAddress:
+    Type: AWS::EC2::EIP
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      Domain: vpc
+
+  PublicNat:
+    Type: AWS::EC2::NatGateway
+    DependsOn: [PublicDefaultRoute, PublicSubnetRoutes]
+    Properties:
+      ConnectivityType: public
+      AllocationId: !GetAtt NatAddress.AllocationId
+      SubnetId: !Ref PublicSubnet
+
+  RunnerSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref RunnerVpc
+      AvailabilityZone: !Ref AvailabilityZone
+      CidrBlock: !Select [1, !Cidr [!Ref VpcCidr, 2, 6]]
+      MapPublicIpOnLaunch: false
+      AssignIpv6AddressOnCreation: false
+
+  RunnerRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref RunnerVpc
+
+  RunnerSubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref RunnerSubnet
+      RouteTableId: !Ref RunnerRouteTable
+
+  RunnerDefaultRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref RunnerRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref PublicNat
+
+  RunnerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Runner egress for TLS and the WireGuard peer.
+      VpcId: !Ref RunnerVpc
+      SecurityGroupEgress:
+        - Description: TLS with destination controls on the host.
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - Description: WireGuard to the rehearsal gateway.
+          IpProtocol: udp
+          FromPort: !Ref RecoveryGatewayPort
+          ToPort: !Ref RecoveryGatewayPort
+          CidrIp: !Ref RecoveryGatewayCidr
+
+Outputs:
+  VpcId:
+    Value: !Ref RunnerVpc
+  AvailabilityZone:
+    Value: !Ref AvailabilityZone
+  RunnerSubnetId:
+    Value: !Ref RunnerSubnet
+  RunnerSecurityGroupId:
+    Value: !Ref RunnerSecurityGroup
+  NatPublicIpv4:
+    Value: !Ref NatAddress
