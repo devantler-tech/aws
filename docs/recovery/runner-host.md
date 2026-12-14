@@ -247,15 +247,15 @@ For schema 3, include the following fresh, complete provider responses under
 `network` in the combined private readback. Use the same verified account and
 region as the instance readback.
 
-| Readback field | AWS CLI operation | Approved inputs |
-|---|---|---|
-| `subnets` | `ec2 describe-subnets` | `--subnet-ids` with the runner subnet and NAT subnet IDs |
-| `security_groups` | `ec2 describe-security-groups` | `--group-ids` with the dedicated runner security group ID |
-| `route_tables` | `ec2 describe-route-tables` | `--route-table-ids` with the runner route table ID |
-| `nat_gateways` | `ec2 describe-nat-gateways` | `--nat-gateway-ids` with the NAT gateway ID |
-| `prefix_entries` | `ec2 get-managed-prefix-list-entries` | `--prefix-list-id` and `--target-version` from the plan |
-| `prefix_lists` | `ec2 describe-managed-prefix-lists` | `--prefix-list-ids` with the approved list ID. Read the current version after collecting entries. |
-| `flow_logs` | `ec2 describe-flow-logs` | `--flow-log-ids` with the approved flow log ID |
+| Readback field    | AWS CLI operation                     | Approved inputs                                                                                   |
+|-------------------|---------------------------------------|---------------------------------------------------------------------------------------------------|
+| `subnets`         | `ec2 describe-subnets`                | `--subnet-ids` with the runner subnet and NAT subnet IDs                                          |
+| `security_groups` | `ec2 describe-security-groups`        | `--group-ids` with the dedicated runner security group ID                                         |
+| `route_tables`    | `ec2 describe-route-tables`           | `--route-table-ids` with the runner route table ID                                                |
+| `nat_gateways`    | `ec2 describe-nat-gateways`           | `--nat-gateway-ids` with the NAT gateway ID                                                       |
+| `prefix_entries`  | `ec2 get-managed-prefix-list-entries` | `--prefix-list-id` and `--target-version` from the plan                                           |
+| `prefix_lists`    | `ec2 describe-managed-prefix-lists`   | `--prefix-list-ids` with the approved list ID. Read the current version after collecting entries. |
+| `flow_logs`       | `ec2 describe-flow-logs`              | `--flow-log-ids` with the approved flow log ID                                                    |
 
 Place the unmodified provider responses in a single object keyed by the
 readback field. Combine it with the instance, volumes, profile and Session
