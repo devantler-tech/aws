@@ -40,7 +40,11 @@ and the listener.
 
 Record `RunnerSubnetId` and `RunnerSecurityGroupId` in the host plan. Compare
 `AvailabilityZone` with the journal volume. Open WireGuard on the gateway
-only to the approved `NatPublicIpv4` after reading it from the stack outputs.
+only to the approved runner `NatPublicIpv4` from the stack outputs and the
+authorized caller host's public egress address. Apply the gateway's private
+forwarding rule for the caller's tunnel address and the runner's trigger
+listener. Use periodic outbound WireGuard probes to preserve the NAT
+mapping and prove the first authorized trigger after a quiet period.
 Keep stack outputs in the private approval record. This layout uses a single
 Availability Zone and serves the isolated rehearsal. Before cleanup, remove
 the approved rehearsal runner and confirm
