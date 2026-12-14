@@ -19,8 +19,21 @@ cfn-lint -r eu-central-1 -t docs/recovery/runner-network.cfn.yaml
 Choose a private `/24` that does not overlap Platform, Hetzner, the tunnel,
 or Kubernetes pod and service networks. Bind the approved AWS account, region,
 Availability Zone and Hetzner gateway public IPv4 `/32` and UDP port in the
-private plan. Include the NAT gateway, public IPv4 address, expected data
-charges, rehearsal window and exact cleanup owner in the approval. Keep the
+private plan. Bind a regional customer-managed IPv4 prefix list to the exact
+reviewed HTTPS destinations. Record its ID, owner, version and entries in the
+private plan after checking the AWS endpoints used for bootstrap and recovery
+and the approved Hetzner API path from the runner subnet. Refuse default or
+unrelated ranges and verify that the list's maximum size fits the security
+group rule quota. Match DNS and TLS reachability to the reviewed destinations
+before opening the runner. A destination change requires a reviewed list
+update and fresh readback. [Prefix list quotas and versions](https://docs.aws.amazon.com/vpc/latest/userguide/managed-prefix-lists.html)
+
+Bind the existing approved private CloudWatch log group and its dedicated
+same-account delivery role. Verify the role's service trust and its approved
+log destination. Include the NAT gateway, public IPv4 address, log delivery,
+retention, expected data charges, rehearsal window and cleanup owner in the
+approval. If any prerequisite needs provisioning, obtain that approval
+before creating it. Keep the
 gateway's WireGuard ingress closed while allocating its approved public
 address. After AWS approval, create and review a CloudFormation change set in
 the direct operator session. Execute only the reviewed change set under that
@@ -29,7 +42,8 @@ approval.
 
 The private subnet routes outbound traffic through one NAT gateway in the
 same Availability Zone. The runner security group has no ingress and allows
-IPv4 TCP 443 and UDP to the single approved tunnel peer. Enforce permitted TLS
+TCP 443 through the reviewed prefix list and UDP to the single approved
+tunnel peer. Enforce permitted TLS
 destinations and link-local metadata access on the host. The runner initiates
 the WireGuard session. Verify the trigger reaches only the restricted listener
 through the approved private route and that public ingress is closed before
@@ -39,7 +53,10 @@ and the listener.
 [NAT gateway behavior](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html) · [Link-local access](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-instance-addressing.html)
 
 Record `RunnerSubnetId` and `RunnerSecurityGroupId` in the host plan. Compare
-`AvailabilityZone` with the journal volume. Open WireGuard on the gateway
+`AvailabilityZone` with the journal volume. Verify that `FlowLogId` belongs
+to the new VPC, that delivery is active, and that accepted and rejected
+traffic appears in the approved destination. Keep the destination and network
+metadata in the private evidence. Open WireGuard on the gateway
 only to the approved runner `NatPublicIpv4` from the stack outputs and the
 authorized caller host's public egress address. Apply the gateway's private
 forwarding rule for the caller's tunnel address and the runner's trigger
@@ -50,7 +67,9 @@ Availability Zone and serves the isolated rehearsal. Before cleanup, remove
 the approved rehearsal runner and confirm
 that its journal has the approved disposition. Then remove the run-owned
 network stack and verify that the NAT gateway and public IPv4 allocation are
-gone. For a reused network, record the resources as retained.
+gone and flow log delivery stopped. Keep the log group under the approved
+retention policy. For a reused network, record the resources as retained.
+[VPC Flow Logs delivery and pricing](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html)
 
 ## Bind the runner to the approved plan
 
