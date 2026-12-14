@@ -67,7 +67,9 @@ automatic IPv6 assignment disabled for this IPv4 runner.
 
 Reuse an available approved runner by setting `existing_instance_id` to its
 exact EC2 instance ID and proceeding to verification. For a new rehearsal
-runner, leave the ID null and render a request for approval.
+runner, leave the ID null. Use the private Session Manager bootstrap below
+when a new runner needs its initial operator access. Render a request for
+approval from the exact selected plan.
 
 ```sh
 umask 077
@@ -89,6 +91,87 @@ with `aws ec2 run-instances --cli-input-json`. A retry uses the same account,
 region, subnet and unchanged request. EC2 treats the client token as zonal
 when the request specifies a subnet. A changed scope requires fresh approval.
 [EC2 idempotency](https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-idempotency.html) · [EC2 launch request](https://docs.aws.amazon.com/cli/latest/reference/ec2/run-instances.html) · [EC2 metadata settings](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-IMDS-new-instances.html)
+
+## Prepare a fresh runner via private Session Manager access
+
+For a new private runner, use plan `schema: 2` and add a `bootstrap` object.
+Keep the main `instance_profile_arn` and `role_arn` for recovery. In
+`bootstrap`, set `instance_profile_arn` and `role_arn` to a separate profile
+and role for Systems Manager Agent. Set `operator_role_arn` to the distinct
+role for the direct operator, `session_document` to the approved account's
+standard shell document name, and `session_document_version` to its approved
+numeric default version as a string. Set `not_before` and `not_after` to the
+approved window in UTC `YYYY-MM-DDTHH:MM:SSZ` format. Approve both profiles, the direct
+operator role, the pinned image with Systems Manager Agent, the exact
+document contents and session preferences, and any resource or data charges.
+Retain the existing launch and verification flow for `schema: 1`.
+[Minimal managed instance permissions](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-create-iam-instance-profile.html) · [Session Manager pricing](https://aws.amazon.com/systems-manager/pricing/#Session_Manager)
+
+Render the bootstrap role's minimal node policy offline before launch.
+Use the reviewed policy for the exact bootstrap role. Launch only after
+approval. The instance starts with the bootstrap profile, private subnet
+and outbound TLS from the approved network. Leave the journal detached.
+Keep the recovery dispatcher and trigger listener inactive.
+
+```sh
+bash scripts/recovery-runner-host.sh bootstrap-policy "$PRIVATE_PLAN" >"$NODE_POLICY_REVIEW"
+```
+
+Save the exact instance, root volume, bootstrap profile and caller identity
+reads used by the final verifier. Add `associations` from
+`ec2 describe-iam-instance-profile-associations`, filtered by the instance
+ID, and `connection` from `ssm get-connection-status` for that same ID. Add
+`document` from `ssm get-document --document-format JSON` for the approved
+account document, using its current default version. Save the unchanged JSON
+responses. With the instance connected and the approved shell document read back,
+render the separate operator's session policy for that one instance,
+document and window. Review and attach only with the approved IAM operator.
+
+```sh
+bash scripts/recovery-runner-host.sh session-policy "$PRIVATE_PLAN" \
+  "$BOOTSTRAP_READBACK" >"$SESSION_POLICY_REVIEW"
+```
+
+Start the session from the direct operator environment using the explicit
+approved document name. Keep document changes outside this operator role.
+Confirm denial for another instance, an unapproved document, a request
+outside the window and implicit use of any unapproved default. Use this
+session to verify the signed host kit, prepare nonsecret host settings and
+check trust pins. Keep recovery material and machine private keys in approved
+volatile custody outside the session. Preserve the normal account session
+audit settings. Review those settings for cost and technical prerequisites
+before use. The agent's trigger has its separate private SSH route.
+[Scope operator sessions](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-restrict-access-quickstart.html) · [Session document controls](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-schema.html)
+
+From the active bootstrap session, disable and mask the installed Systems
+Manager Agent service, verify the persistent mask, then stop the service.
+From the direct AWS administrator session, revoke the temporary operator
+grant and terminate any remaining sessions for the exact instance. Refresh
+the AWS readbacks. Add `sessions` from the complete
+`ssm describe-sessions --state Active` response filtered to this exact
+instance. Require zero sessions and `notconnected` before rendering the
+profile switch. Check the actual disconnect before continuing since AWS can
+retain the connection after a permission change.
+[Agent disconnect behavior](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-create-iam-instance-profile.html)
+
+```sh
+bash scripts/recovery-runner-host.sh switch-profile "$PRIVATE_PLAN" \
+  "$CLOSED_READBACK" >"$SWITCH_REVIEW"
+```
+
+Review the `request` against the approved instance. Under the approved
+change, extract and apply this exact request from the direct AWS session.
+
+```sh
+jq -e '.request' "$SWITCH_REVIEW" >"$APPROVED_PROFILE_REQUEST"
+aws ec2 replace-iam-instance-profile-association --cli-input-json "file://$APPROVED_PROFILE_REQUEST"
+```
+
+A fresh readback of the final profile returns `runner_profile_already_active`
+without a second request. Then attach the approved journal and run the final host
+verification with fresh `associations`, `connection` and `sessions`
+readbacks. Admit the recovery worker and trigger only after that succeeds.
+[Replace the instance profile](https://docs.aws.amazon.com/cli/latest/reference/ec2/replace-iam-instance-profile-association.html)
 
 ## Retain the journal across runner replacement
 
@@ -134,7 +217,8 @@ The verifier checks the account, original launch token and tags or exact
 existing instance ID, private interface and security groups, applied metadata
 settings, expected profile and role, and both encrypted volumes attached
 to that instance in the same Availability Zone. It checks that EC2 will
-retain the journal and that it has exactly one attachment. The receipt
+retain the journal and that it has exactly one attachment. For `schema: 2`,
+it also checks the final profile association and Session Manager closure. The receipt
 exposes only the verified plan digest.
 The synthetic fixture exercises both runner paths and rejects mismatched
 account, role, network, metadata and disk readbacks, including a stale

@@ -7,7 +7,7 @@ refuse() {
   exit 1
 }
 case "$#:${1:-}" in
-  2:render | 3:verify) ;;
+  2:render | 2:bootstrap-policy | 3:session-policy | 3:switch-profile | 3:verify) ;;
   *) refuse ;;
 esac
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)

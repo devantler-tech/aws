@@ -105,4 +105,99 @@ jq '.volumes.Volumes[1].Attachments[0].InstanceId="i-0123456789abcdef0"' \
   "$temp/replaced-readback.json" >"$temp/stale-attachment.json"
 refuses verify "$temp/existing-plan.json" "$temp/stale-attachment.json"
 refuses verify "$temp/existing-plan.json" "$temp/existing-readback.json"
+
+jq '.schema=2 | .bootstrap={instance_profile_arn:"arn:aws:iam::111122223333:instance-profile/recovery-bootstrap",
+  role_arn:"arn:aws:iam::111122223333:role/recovery-bootstrap",operator_role_arn:"arn:aws:iam::111122223333:role/recovery-operator",
+  session_document:"RecoveryBootstrap",session_document_version:"1",not_before:"2026-01-02T03:00:00Z",not_after:"2026-01-02T04:00:00Z"}' \
+  "$plan" >"$temp/bootstrap-plan.json"
+bootstrap_plan="$temp/bootstrap-plan.json"
+bootstrap_request="$temp/bootstrap-request.json"
+bash "$runner" render "$bootstrap_plan" >"$bootstrap_request"
+jq -e --slurpfile p "$bootstrap_plan" --slurpfile r "$request" '
+  .ClientToken!=$r[0].ClientToken and .IamInstanceProfile=={Arn:$p[0].bootstrap.instance_profile_arn} and
+  (del(.ClientToken,.IamInstanceProfile)==($r[0]|del(.ClientToken,.IamInstanceProfile)))
+' "$bootstrap_request" >/dev/null
+bash "$runner" bootstrap-policy "$bootstrap_plan" | jq -e --slurpfile p "$bootstrap_plan" '
+  .instance_role_arn==$p[0].bootstrap.role_arn and .identity_policy.Statement==[{
+    Effect:"Allow",Action:["ssm:UpdateInstanceInformation","ssmmessages:CreateControlChannel",
+      "ssmmessages:CreateDataChannel","ssmmessages:OpenControlChannel","ssmmessages:OpenDataChannel"],Resource:"*",
+    Condition:{StringEquals:{"aws:RequestedRegion":$p[0].region}}
+  }]' >/dev/null
+refuses bootstrap-policy "$plan"
+for patch in '.bootstrap.role_arn=.role_arn' '.bootstrap.operator_role_arn=.bootstrap.role_arn' \
+  '.bootstrap.instance_profile_arn=.instance_profile_arn' '.bootstrap.session_document="*"' \
+  '.bootstrap.not_after=.bootstrap.not_before' '.bootstrap.not_before="2026-02-31T03:00:00Z"' \
+  '.existing_instance_id="i-0123456789abcdef0"'; do
+  jq "$patch" "$bootstrap_plan" >"$temp/bad-plan.json"
+  refuses render "$temp/bad-plan.json"
+done
+
+jq --slurpfile p "$bootstrap_plan" --slurpfile r "$bootstrap_request" '
+  $p[0].bootstrap as $b | $r[0] as $r |
+  (.instances.Reservations[0].Instances[0]) |=
+    (.ClientToken=$r.ClientToken | .IamInstanceProfile={Arn:$b.instance_profile_arn,Id:"AIPA00000000000000001"} |
+      .BlockDeviceMappings|=.[:1]) |
+  .instances.Reservations[0].Instances[0] as $i |
+  .profile.InstanceProfile={Arn:$i.IamInstanceProfile.Arn,InstanceProfileId:$i.IamInstanceProfile.Id,Roles:[{Arn:$b.role_arn}]} |
+  .volumes.Volumes|=.[:1] |
+  .associations.IamInstanceProfileAssociations=[{InstanceId:$i.InstanceId,State:"associated",
+    AssociationId:"iip-assoc-0123456789abcdef0",IamInstanceProfile:$i.IamInstanceProfile}] |
+  .document={Name:$b.session_document,DocumentVersion:$b.session_document_version,DocumentType:"Session",
+    Status:"Active",DocumentFormat:"JSON",Content:({schemaVersion:"1.0",sessionType:"Standard_Stream",inputs:{}}|tojson)} |
+  .connection={Target:$i.InstanceId,Status:"connected"}
+' "$temp/readback.json" >"$temp/bootstrap-readback.json"
+bootstrap_readback="$temp/bootstrap-readback.json"
+bash "$runner" session-policy "$bootstrap_plan" "$bootstrap_readback" | jq -e --slurpfile p "$bootstrap_plan" '
+  $p[0].bootstrap as $b | .operator_role_arn==$b.operator_role_arn and
+  (.identity_policy.Statement[0] | .Action=="ssm:StartSession" and .Resource==[
+    "arn:aws:ec2:eu-central-1:111122223333:instance/i-0123456789abcdef0",
+    "arn:aws:ssm:eu-central-1:111122223333:document/RecoveryBootstrap"] and
+    .Condition.BoolIfExists["ssm:SessionDocumentAccessCheck"]=="true" and
+    .Condition.DateGreaterThanEquals["aws:CurrentTime"]==$b.not_before and .Condition.DateLessThan["aws:CurrentTime"]==$b.not_after) and
+  (.identity_policy.Statement[1] | .Action=="ssmmessages:OpenDataChannel" and .Condition.DateLessThan["aws:CurrentTime"]==$b.not_after and
+    .Condition.StringEquals["ssm:resourceTag/aws:ssmmessages:session-id"]=="${aws:userid}") and
+  (.identity_policy.Statement[2] | .Action=="ssm:TerminateSession" and
+    .Condition.StringEquals=={"ssm:resourceTag/aws:ssmmessages:session-id":"${aws:userid}",
+      "ssm:resourceTag/aws:ssmmessages:target-id":"i-0123456789abcdef0"})
+' >/dev/null
+refuses switch-profile "$bootstrap_plan" "$bootstrap_readback"
+refuses verify "$bootstrap_plan" "$bootstrap_readback"
+for patch in '.associations=null' '.connection.Target="i-1123456789abcdef0"' \
+  '.document.DocumentVersion="2"' '.document.Content|=(fromjson|.sessionType="Port"|tojson)' \
+  '.profile.InstanceProfile.Roles[0].Arn="arn:aws:iam::111122223333:role/recovery-fixture"' \
+  '.instances.Reservations[0].Instances[0].ClientToken+="x"'; do
+  jq "$patch" "$bootstrap_readback" >"$temp/bad-readback.json"
+  refuses session-policy "$bootstrap_plan" "$temp/bad-readback.json"
+done
+
+jq '.connection.Status="notconnected" | .sessions={Sessions:[]}' "$bootstrap_readback" >"$temp/closed-readback.json"
+bash "$runner" switch-profile "$bootstrap_plan" "$temp/closed-readback.json" | jq -e --slurpfile p "$bootstrap_plan" '
+  .status=="runner_profile_switch_ready" and .request=={AssociationId:"iip-assoc-0123456789abcdef0",
+    IamInstanceProfile:{Arn:$p[0].instance_profile_arn}}' >/dev/null
+refuses session-policy "$bootstrap_plan" "$temp/closed-readback.json"
+for patch in '.sessions.Sessions=[{SessionId:"operator-active"}]' '.sessions.NextToken="unfinished-readback"' \
+  '.associations.IamInstanceProfileAssociations[0].State="associating"' \
+  '.associations.IamInstanceProfileAssociations[0].InstanceId="i-1123456789abcdef0"' \
+  '.associations.IamInstanceProfileAssociations[0].IamInstanceProfile.Id="AIPA00000000000000002"'; do
+  jq "$patch" "$temp/closed-readback.json" >"$temp/bad-readback.json"
+  refuses switch-profile "$bootstrap_plan" "$temp/bad-readback.json"
+done
+
+jq --slurpfile good "$temp/readback.json" '
+  .profile=$good[0].profile |
+  .instances.Reservations[0].Instances[0].IamInstanceProfile=$good[0].instances.Reservations[0].Instances[0].IamInstanceProfile |
+  .associations.IamInstanceProfileAssociations[0].IamInstanceProfile=.instances.Reservations[0].Instances[0].IamInstanceProfile
+' "$temp/closed-readback.json" >"$temp/switched-readback.json"
+bash "$runner" switch-profile "$bootstrap_plan" "$temp/switched-readback.json" |
+  jq -e '.status=="runner_profile_already_active" and (has("request")|not)' >/dev/null
+refuses verify "$bootstrap_plan" "$temp/switched-readback.json"
+jq --slurpfile good "$temp/readback.json" '
+  .volumes=$good[0].volumes |
+  .instances.Reservations[0].Instances[0].BlockDeviceMappings=$good[0].instances.Reservations[0].Instances[0].BlockDeviceMappings
+' "$temp/switched-readback.json" >"$temp/admitted-readback.json"
+bash "$runner" verify "$bootstrap_plan" "$temp/admitted-readback.json" | jq -e '.status=="runner_host_verified"' >/dev/null
+bash "$runner" switch-profile "$bootstrap_plan" "$temp/admitted-readback.json" |
+  jq -e '.status=="runner_profile_already_active" and (has("request")|not)' >/dev/null
+jq '.connection.Status="connected"' "$temp/admitted-readback.json" >"$temp/bad-readback.json"
+refuses verify "$bootstrap_plan" "$temp/bad-readback.json"
 printf '%s\n' 'Runner host launch and readback checks passed with synthetic provider data.'
