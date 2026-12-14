@@ -43,7 +43,7 @@ done
 jq -nc --slurpfile p "$plan" --slurpfile r "$request" '
   $p[0] as $p | $r[0] as $r |
   "i-0123456789abcdef0" as $instance | "vol-0123456789abcdef0" as $volume |
-  "AIPARECOVERYRUNNER" as $profile | ($p.region+"a") as $zone |
+  ("AIPA"+("0"*17)) as $profile | ($p.region+"a") as $zone |
   {identity:{Account:$p.account_id},
    profile:{InstanceProfile:{Arn:$p.instance_profile_arn,InstanceProfileId:$profile,Roles:[{Arn:$p.role_arn}]}},
    instances:{Reservations:[{OwnerId:$p.account_id,Instances:[{

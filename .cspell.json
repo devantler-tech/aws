@@ -1,6 +1,8 @@
 {
   "version": "0.2",
   "words": [
+    "AIPA",
+    "argjson",
     "crossplane",
     "devantler",
     "DMARC",
@@ -12,9 +14,11 @@
     "mktemp",
     "pipefail",
     "readback",
+    "readbacks",
     "Rekor",
     "sesv",
     "shfmt",
+    "slurpfile",
     "upbound",
     "xpkg",
     "zizmor"
