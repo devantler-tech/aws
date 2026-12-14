@@ -23,9 +23,12 @@ trap 'rm -rf "$work"' EXIT
 rendered="${2:-}"
 if [[ -z "$rendered" ]]; then
   rendered="$work/rendered.yaml"
-  kubectl kustomize "$root/deploy" > "$rendered"
+  kubectl kustomize "$root/deploy" >"$rendered"
 fi
-[[ -s "$rendered" ]] || { echo "FAIL: no rendered manifests to validate" >&2; exit 2; }
+[[ -s "$rendered" ]] || {
+  echo "FAIL: no rendered manifests to validate" >&2
+  exit 2
+}
 "$crossplane" resource validate \
   "$root/.github/crossplane-validate/extensions.yaml" "$rendered" \
   --error-on-missing-schemas \

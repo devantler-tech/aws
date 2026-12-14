@@ -1,3 +1,4 @@
+---
 # The company mail domain as an SES identity, verified by Easy DKIM. SES signs
 # every relayed message with this domain's 2048-bit key; the three DKIM tokens
 # appear in status.atProvider.dkimSigningAttributes.tokens and are published as

@@ -1,3 +1,4 @@
+---
 name: 🚀 CD
 
 # Publishes the desired AWS state (deploy/) as a cosign-signed OCI manifests
@@ -9,13 +10,12 @@ name: 🚀 CD
 # and `latest`.
 #
 # The action runs directly in this workflow, so the cosign certificate identity
-# (OIDC subject) is this repository's own release workflow on its tag —
-# https://github.com/devantler-tech/aws/.github/workflows/cd.yaml@refs/tags/vX.Y.Z
-# — whatever action revision runs (devantler-tech/monorepo ADR 0017). The
+# (OIDC subject) names devantler-tech/aws/.github/workflows/cd.yaml at the
+# release tag, regardless of the action revision (devantler-tech/monorepo ADR 0017). The
 # platform `aws` OCIRepository's verify.matchOIDCIdentity.subject accepts that
 # identity, so a new action revision needs no platform approval.
 
-on:
+"on":
   push:
     tags:
       - "v*"

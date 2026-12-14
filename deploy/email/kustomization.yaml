@@ -1,3 +1,4 @@
+---
 # Company Email's outbound relay (devantler-tech/platform#5481): the Amazon SES
 # domain identity that signs relayed mail with Easy DKIM, and its custom MAIL
 # FROM domain so SPF aligns with the mailbox domain for DMARC.
