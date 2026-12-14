@@ -1,8 +1,9 @@
+---
 # Read-only counterpart to set-up-ses-account.yaml. It shares the approved
 # protected-main identity, restricted further by an inline session policy.
 name: Inspect SES Account
 
-on:
+"on":
   workflow_dispatch:
     inputs:
       confirm:

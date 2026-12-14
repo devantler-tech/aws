@@ -1,3 +1,4 @@
+---
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -12,10 +13,10 @@ updates:
         update-types:
           - minor
           - patch
+    # The publish-app action is an ordinary dependency: releases are signed by this
+    # repository's own cd.yaml on its tag, whatever action revision runs
+    # (devantler-tech/monorepo ADR 0017), so no platform approval gates its updates.
     cooldown:
       default-days: 7
       exclude:
         - "devantler-tech/*"
-    # The publish-app action is an ordinary dependency: releases are signed by this
-    # repository's own cd.yaml on its tag, whatever action revision runs
-    # (devantler-tech/monorepo ADR 0017), so no platform approval gates its updates.
