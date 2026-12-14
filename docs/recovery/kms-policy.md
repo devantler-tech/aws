@@ -1,8 +1,9 @@
 # AWS KMS policy for independent recovery
 
 The renderer prepares the policies for a dedicated symmetric recovery key. It
-produces a key policy and separate encrypt-only and decrypt-only IAM policies
-for review. It performs no AWS operations.
+produces the key policy, encrypt-only and decrypt-only IAM policies, and a
+deny-only IAM policy for the two administrator roles. It performs no AWS
+operations.
 
 Render from the checked-in example, or use an approved private mapping of the
 key and roles for a proposed adoption.
@@ -16,6 +17,18 @@ rotation administrator cannot encrypt or decrypt with the recovery key. The
 writer encrypts and the emergency operator decrypts. Both permissions apply
 only with the recovery encryption context. The key policy denies disabling,
 scheduled deletion, new grants, and replica changes under this policy.
+
+A custodian with `kms:PutKeyPolicy` can replace the key policy. Before
+granting that authority, have a separate IAM administrator attach
+`administrator_guard_identity_policy` to the custodian and rotation roles.
+The explicit IAM deny applies to cryptography and destructive changes for the
+exact recovery key, even if the custodian later changes the key policy. It
+also denies assumption of the approved packager and recoverer roles. Keep
+control of the guard, IAM role trust, role chaining and delegation with the
+separate IAM administrator. Verify that neither key administrator can change
+its attachments or reach a principal with key-use authority. Independent
+IAM administration remains a recovery trust anchor.
+[AWS KMS administrator permissions](https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-default.html) · [AWS policy evaluation](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_policy-eval-denyallow.html)
 
 For an approved EC2 recovery runner, include both `runner` and `trigger`.
 The runner is the role on the instance profile. The trigger is the
@@ -37,15 +50,19 @@ instance, and verify in the isolated rehearsal that the agent's trigger
 principal cannot assume the role, read runner credentials or decrypt.
 Use the [runner host plan](runner-host.md) to verify an existing instance
 or prepare the request for a separately authorized rehearsal runner.
-The key policy and both IAM policy attachments need separate approval.
+The key policy and all IAM policy attachments need separate approval.
 The activation path needs independent AWS IAM administration because the
 tenant controller runs on Platform.
 
 Before adoption, review the complete role trust paths and existing consumers,
 the independent operator sign-in route, AWS policy-lockout protection, and the
 separate authority needed for a policy change. Validate the applicable
-organization controls. Provider-side verification and resource creation each
-require approval. This example lives outside the reconciled tenant.
+organization controls. On an approved isolated key, verify the guard denies
+key-use and key-user role assumption for both administrators, including when
+the isolated key policy would permit either administrator to decrypt. Verify
+that the approved recoverer can still decrypt with the bound context.
+Provider-side verification and resource creation each require approval. This
+example lives outside the reconciled tenant.
 
 [AWS KMS access guidance](https://docs.aws.amazon.com/prescriptive-guidance/latest/aws-kms-best-practices/access.html) · [AWS CLI instance role credentials](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-metadata.html)
 

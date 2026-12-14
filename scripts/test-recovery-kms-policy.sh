@@ -16,10 +16,18 @@ jq -e -f "$renderer" "$example" | jq -e --slurpfile sample "$example" '
        length == 1 and .[0].Action == "sts:AssumeRole" and .[0].Resource == $input.recoverer)
   and ([.packager_identity_policy.Statement[].Action[]] == ["kms:Encrypt"])
   and ([.recovery_identity_policy.Statement[].Action[]] == ["kms:Decrypt"])
+  and (.administrator_guard_identity_policy == {
+    Version:"2012-10-17",Statement:[
+      {Sid:"DenyKeyUseAndAvailabilityChanges",Effect:"Deny",Resource:$input.key_arn,Action:[
+        "kms:Encrypt","kms:Decrypt","kms:ReEncrypt*","kms:GenerateDataKey*",
+        "kms:DisableKey","kms:ScheduleKeyDeletion","kms:CreateGrant","kms:ReplicateKey","kms:UpdatePrimaryRegion"]},
+      {Sid:"DenyAssumingRecoveryKeyUserRoles",Effect:"Deny",Action:"sts:AssumeRole",
+       Resource:[$input.packager,$input.recoverer]}
+    ]})
 ' >/dev/null
 
 jq 'del(.runner,.trigger)' "$example" | jq -e -f "$renderer" |
-  jq -e 'keys == ["key_policy","packager_identity_policy","recovery_identity_policy"]' >/dev/null
+  jq -e 'keys == ["administrator_guard_identity_policy","key_policy","packager_identity_policy","recovery_identity_policy"]' >/dev/null
 
 for invalid in '.trigger=.runner' '.runner=.recoverer' 'del(.runner)'; do
   if jq "$invalid" "$example" | jq -e -f "$renderer" >/dev/null 2>&1; then

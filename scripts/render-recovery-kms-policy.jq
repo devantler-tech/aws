@@ -24,6 +24,8 @@ def context($environment): {
   "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["environment","purpose","package"]},
   Null: {"kms:EncryptionContextKeys": "false"}
 };
+def cryptographic_actions: ["kms:Encrypt","kms:Decrypt","kms:ReEncrypt*","kms:GenerateDataKey*"];
+def availability_actions: ["kms:DisableKey","kms:ScheduleKeyDeletion","kms:CreateGrant","kms:ReplicateKey","kms:UpdatePrimaryRegion"];
 def capability($sid; $role; $action; $conditions):
   {Sid:$sid,Effect:"Allow",Principal:{AWS:$role},Action:[$action],Resource:"*",Condition:$conditions};
 def identity_policy($statement; $key):
@@ -65,13 +67,19 @@ then . else error("invalid key, environment or role separation") end
       {Sid:"SeparateKeyManagementFromCryptography",Effect:"Deny",
        Principal:{AWS:([.custodian,.rotation_admin] + (if has("runner") then [.runner,.trigger] else [] end) +
          (if has("archive") then [.archive.reader] + publication_roles else [] end))},
-       Action:["kms:Encrypt","kms:Decrypt","kms:ReEncrypt*","kms:GenerateDataKey*"],Resource:"*"},
+       Action:cryptographic_actions,Resource:"*"},
       {Sid:"ProtectRecoveryKeyAvailability",Effect:"Deny",Principal:{AWS:"*"},
-       Action:["kms:DisableKey","kms:ScheduleKeyDeletion","kms:CreateGrant","kms:ReplicateKey","kms:UpdatePrimaryRegion"],Resource:"*"},
+       Action:availability_actions,Resource:"*"},
       $wrap,
       $open
     ]
   },
+  administrator_guard_identity_policy:{Version:"2012-10-17",Statement:[
+    {Sid:"DenyKeyUseAndAvailabilityChanges",Effect:"Deny",Action:(cryptographic_actions+availability_actions),
+     Resource:$input.key_arn},
+    {Sid:"DenyAssumingRecoveryKeyUserRoles",Effect:"Deny",Action:"sts:AssumeRole",
+     Resource:[$input.packager,$input.recoverer]}
+  ]},
   packager_identity_policy:identity_policy($wrap; $input.key_arn),
   recovery_identity_policy:identity_policy($open; $input.key_arn)
 }
