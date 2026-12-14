@@ -5,6 +5,11 @@ def volume_id: matches("\\Avol-[a-f0-9]{17}\\z");
 def device: matches("\\A/dev/(sd|xvd)[a-z][0-9]*\\z");
 def iam_arn($account; $kind): matches("\\Aarn:aws:iam::"+$account+":"+$kind+"/[A-Za-z0-9_+=,.@/-]+\\z");
 def utc: . as $value | type=="string" and (try (fromdateiso8601 | todateiso8601==$value) catch false);
+def positive_integer: type=="number" and .==floor and .>0;
+def ipv4: matches("\\A(0|[1-9][0-9]{0,2})(\\.(0|[1-9][0-9]{0,2})){3}\\z") and (split(".")|all(.[]; tonumber<=255));
+def specific_ipv4_cidr:
+  type=="string" and (split("/") | length==2 and (.[0]|ipv4) and (.[1]|matches("\\A([1-9]|[12][0-9]|3[0-2])\\z")));
+def ec2_id($prefix): matches("\\A"+$prefix+"-[a-f0-9]{17}\\z");
 def valid_bootstrap($p):
   keys==["instance_profile_arn","not_after","not_before","operator_role_arn","role_arn","session_document","session_document_version"] and
   (.instance_profile_arn | iam_arn($p.account_id;"instance-profile")) and .instance_profile_arn!=$p.instance_profile_arn and
@@ -13,13 +18,33 @@ def valid_bootstrap($p):
   (.session_document | matches("\\A[A-Za-z0-9_.-]{3,128}\\z")) and
   (.session_document_version | matches("\\A[1-9][0-9]*\\z")) and
   (.not_before|utc) and (.not_after|utc) and .not_before<.not_after;
+def valid_network($p):
+  keys==["flow_log_id","flow_log_role_arn","https_ipv4_cidrs","https_prefix_list_id","https_prefix_list_max_entries",
+         "https_prefix_list_version","log_group","nat_gateway_id","nat_public_ipv4","nat_subnet_id","route_table_id",
+         "vpc_cidr","vpc_id","wireguard_peer_cidr","wireguard_port"] and
+  (.vpc_id|ec2_id("vpc")) and (.route_table_id|ec2_id("rtb")) and (.nat_gateway_id|ec2_id("nat")) and
+  (.nat_subnet_id|ec2_id("subnet")) and .nat_subnet_id!=$p.subnet_id and
+  (.https_prefix_list_id|matches("\\Apl-([a-f0-9]{8}|[a-f0-9]{17})\\z")) and (.https_prefix_list_version|positive_integer) and
+  (.https_prefix_list_max_entries|positive_integer) and
+  (.https_prefix_list_max_entries as $max |
+   .https_ipv4_cidrs|type=="array" and length>0 and length<=$max and .==unique and all(.[]; specific_ipv4_cidr)) and
+  (.vpc_cidr|specific_ipv4_cidr and matches("\\A10\\.[0-9]{1,3}\\.[0-9]{1,3}\\.0/24\\z")) and
+  (.nat_public_ipv4|ipv4 and .!="0.0.0.0") and
+  (.wireguard_peer_cidr|specific_ipv4_cidr and (split("/")[1]=="32") and .!="0.0.0.0/32") and
+  (.wireguard_port|positive_integer and .<=65535) and
+  (.flow_log_id|ec2_id("fl")) and (.flow_log_role_arn|iam_arn($p.account_id;"role")) and
+  (.log_group|matches("\\A[A-Za-z0-9._/#-]{1,512}\\z"));
 def valid_plan:
   ["account_id","ami_id","attempt","existing_instance_id","generation_sha256",
          "instance_profile_arn","instance_type","journal_device","journal_volume_id","kit_sha256","region","role_arn","root_device",
          "root_gib","schema","security_group_ids","subnet_id"] as $fields |
   . as $p |
   ((.schema==1 and keys==$fields) or
-    (.schema==2 and keys==($fields+["bootstrap"]|sort) and .existing_instance_id==null and (.bootstrap|valid_bootstrap($p)))) and
+   ((.schema|IN(2,3)) and .existing_instance_id==null and (.bootstrap|valid_bootstrap($p)) and
+    (if .schema==2 then keys==($fields+["bootstrap"]|sort)
+     else keys==($fields+["bootstrap","network"]|sort) and (.network|valid_network($p))
+       and (.security_group_ids|length==1)
+     end))) and
   (.account_id | matches("\\A[0-9]{12}\\z")) and
   (.ami_id | matches("\\Aami-[a-f0-9]{17}\\z")) and
   (.attempt | matches("\\Adr-[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?\\z")) and
@@ -103,6 +128,42 @@ def reviewed_shell_document($p; $document):
   $document | .Name==$p.bootstrap.session_document and .DocumentVersion==$p.bootstrap.session_document_version and
   .DocumentType=="Session" and .Status=="Active" and .DocumentFormat=="JSON" and
   (.Content | fromjson | .schemaVersion=="1.0" and .sessionType=="Standard_Stream");
+def approved_security_group($p; $n):
+  .GroupId==$p.security_group_ids[0] and .OwnerId==$p.account_id and .VpcId==$n.vpc_id and .IpPermissions==[] and
+  (.IpPermissionsEgress | map({protocol:.IpProtocol,first:.FromPort,last:.ToPort,
+         ipv4:[.IpRanges[]?.CidrIp],ipv6:[.Ipv6Ranges[]?.CidrIpv6],prefixes:[.PrefixListIds[]?.PrefixListId],
+         groups:(.UserIdGroupPairs // [])}) | sort_by(.protocol)) ==
+    [{protocol:"tcp",first:443,last:443,ipv4:[],ipv6:[],prefixes:[$n.https_prefix_list_id],groups:[]},
+     {protocol:"udp",first:$n.wireguard_port,last:$n.wireguard_port,ipv4:[$n.wireguard_peer_cidr],ipv6:[],prefixes:[],groups:[]}];
+def approved_runner_route($p; $n):
+  .RouteTableId==$n.route_table_id and .OwnerId==$p.account_id and .VpcId==$n.vpc_id and
+  (.PropagatingVgws // [])==[] and
+  (.Associations|length==1 and (.[0]|.SubnetId==$p.subnet_id and .Main==false and .AssociationState.State=="associated")) and
+  (.Routes|map(del(.Origin))|sort_by(.DestinationCidrBlock)) ==
+    [{DestinationCidrBlock:"0.0.0.0/0",NatGatewayId:$n.nat_gateway_id,State:"active"},
+     {DestinationCidrBlock:$n.vpc_cidr,GatewayId:"local",State:"active"}];
+def approved_runner_subnets($p; $n; $zone):
+  length==2 and ([.[].SubnetId]|sort)==([$p.subnet_id,$n.nat_subnet_id]|sort) and
+  all(.[]; .VpcId==$n.vpc_id and .OwnerId==$p.account_id and .AvailabilityZone==$zone and .State=="available") and
+  any(.[]; .SubnetId==$p.subnet_id and .MapPublicIpOnLaunch==false and .AssignIpv6AddressOnCreation==false and
+    (.Ipv6CidrBlockAssociationSet // [])==[] and (.Ipv6Native // false)==false and (.MapCustomerOwnedIpOnLaunch // false)==false);
+def approved_network($p; $instance; $r):
+  $p.network as $n |
+  ($instance.VpcId==$n.vpc_id and $instance.NetworkInterfaces[0].VpcId==$n.vpc_id) and
+  all($r.subnets,$r.security_groups,$r.route_tables,$r.nat_gateways,$r.prefix_lists,$r.prefix_entries,$r.flow_logs; .NextToken==null) and
+  ($r.subnets.Subnets | approved_runner_subnets($p;$n;$instance.Placement.AvailabilityZone)) and
+  ($r.security_groups.SecurityGroups | length==1 and (.[0]|approved_security_group($p;$n))) and
+  ($r.route_tables.RouteTables | length==1 and (.[0]|approved_runner_route($p;$n))) and
+  ($r.nat_gateways.NatGateways | length==1 and (.[0] | .NatGatewayId==$n.nat_gateway_id and .VpcId==$n.vpc_id and
+    .SubnetId==$n.nat_subnet_id and .ConnectivityType=="public" and .State=="available" and
+    (.NatGatewayAddresses|length==1 and (.[0]|.IsPrimary==true and .Status=="succeeded" and .PublicIp==$n.nat_public_ipv4)))) and
+  ($r.prefix_lists.PrefixLists | length==1 and (.[0] | .PrefixListId==$n.https_prefix_list_id and .OwnerId==$p.account_id and
+    .AddressFamily=="IPv4" and .Version==$n.https_prefix_list_version and .MaxEntries==$n.https_prefix_list_max_entries and
+    (.State|IN("create-complete","modify-complete","restore-complete")))) and
+  ([$r.prefix_entries.Entries[].Cidr]|sort)==$n.https_ipv4_cidrs and
+  ($r.flow_logs.FlowLogs | length==1 and (.[0] | .FlowLogId==$n.flow_log_id and .ResourceId==$n.vpc_id and
+    .FlowLogStatus=="ACTIVE" and .DeliverLogsStatus=="SUCCESS" and .TrafficType=="ALL" and
+    .LogDestinationType=="cloud-watch-logs" and .LogGroupName==$n.log_group and .DeliverLogsPermissionArn==$n.flow_log_role_arn));
 def bootstrap_policy($p):
   {instance_role_arn:$p.bootstrap.role_arn,
    identity_policy:{Version:"2012-10-17",Statement:[{
@@ -137,8 +198,9 @@ def readback_action($p; $digest; $response):
   if $mode=="verify" then
     select($runner_profile and verified_volumes($p;$instance;$volumes)) |
     select($p.schema==1 or (session_closed($response;$instance) and (association($response;$instance)!=null))) |
+    select($p.schema!=3 or approved_network($p;$instance;$response.network)) |
     {status:"runner_host_verified",plan_sha256:$digest}
-  elif $p.schema==2 then
+  elif $p.schema>=2 then
     association($response;$instance) as $association |
     (($instance.BlockDeviceMappings|length)==1 and ($volumes|length)==1 and verified_root($p;$instance;$volumes)) as $root_only |
     has_profile($instance;$profile;$p.bootstrap.instance_profile_arn;$p.bootstrap.role_arn) as $staging_profile |
@@ -157,7 +219,7 @@ def readback_action($p; $digest; $response):
 
 if ($plan | valid_plan) then
   if $mode=="render" and $plan.existing_instance_id==null then launch($plan; $token)
-  elif $mode=="bootstrap-policy" and $plan.schema==2 then bootstrap_policy($plan)
+  elif $mode=="bootstrap-policy" and $plan.schema>=2 then bootstrap_policy($plan)
   elif ($mode|IN("verify","session-policy","switch-profile")) and ($readback|length)==1 then
     readback_action($plan;$token;$readback[0])
   else error("unverified runner host") end

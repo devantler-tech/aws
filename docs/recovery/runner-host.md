@@ -33,11 +33,10 @@ same-account delivery role. Verify the role's service trust and its approved
 log destination. Include the NAT gateway, public IPv4 address, log delivery,
 retention, expected data charges, rehearsal window and cleanup owner in the
 approval. If any prerequisite needs provisioning, obtain that approval
-before creating it. Keep the
-gateway's WireGuard ingress closed while allocating its approved public
-address. After AWS approval, create and review a CloudFormation change set in
-the direct operator session. Execute only the reviewed change set under that
-approval.
+before creating it. Keep the gateway's WireGuard ingress closed while
+allocating its approved public address. After AWS approval, create and review
+a CloudFormation change set in the direct operator session. Execute only the
+reviewed change set under that approval.
 [NAT and address pricing](https://aws.amazon.com/vpc/pricing/)
 
 The private subnet routes outbound traffic through one NAT gateway in the
@@ -52,8 +51,9 @@ security group. The runner and gateway host configurations supply the tunnel
 and the listener.
 [NAT gateway behavior](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html) · [Link-local access](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-instance-addressing.html)
 
-Record `RunnerSubnetId` and `RunnerSecurityGroupId` in the host plan. Compare
-`AvailabilityZone` with the journal volume. Verify that `FlowLogId` belongs
+Record the VPC, runner subnet and security group, route table, NAT gateway
+and subnet, public IPv4 address and flow log from the stack outputs. Compare
+the Availability Zone with the journal volume. Verify that the flow log belongs
 to the new VPC, that delivery is active, and that accepted and rejected
 traffic appears in the approved destination. Keep the destination and network
 metadata in the private evidence. Open WireGuard on the gateway
@@ -113,7 +113,9 @@ when the request specifies a subnet. A changed scope requires fresh approval.
 
 ## Prepare a fresh runner via private Session Manager access
 
-For a new private runner, use plan `schema: 2` and add a `bootstrap` object.
+For a new private runner, use plan `schema: 3` and bind both the `network` and
+`bootstrap` objects using the synthetic example. Inspect the inputs and the
+network's current provider state before launch.
 Keep the main `instance_profile_arn` and `role_arn` for recovery. In
 `bootstrap`, set `instance_profile_arn` and `role_arn` to a separate profile
 and role for Systems Manager Agent. Set `operator_role_arn` to the distinct
@@ -123,7 +125,8 @@ numeric default version as a string. Set `not_before` and `not_after` to the
 approved window in UTC `YYYY-MM-DDTHH:MM:SSZ` format. Approve both profiles, the direct
 operator role, the pinned image with Systems Manager Agent, the exact
 document contents and session preferences, and any resource or data charges.
-Retain the existing launch and verification flow for `schema: 1`.
+Retain the launch and verification flows for earlier approved plans. Schema 2 includes
+Session Manager bootstrap. Schema 1 admits a runner without the bootstrap credential switch.
 [Minimal managed instance permissions](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-create-iam-instance-profile.html) · [Session Manager pricing](https://aws.amazon.com/systems-manager/pricing/#Session_Manager)
 
 Render the bootstrap role's minimal node policy offline before launch.
@@ -236,12 +239,45 @@ The verifier checks the account, original launch token and tags or exact
 existing instance ID, private interface and security groups, applied metadata
 settings, expected profile and role, and both encrypted volumes attached
 to that instance in the same Availability Zone. It checks that EC2 will
-retain the journal and that it has exactly one attachment. For `schema: 2`,
-it also checks the final profile association and Session Manager closure. The receipt
-exposes only the verified plan digest.
+retain the journal and that it has exactly one attachment. With Session
+Manager bootstrap it checks the final profile association and session closure.
+The receipt exposes only the verified plan digest.
+
+For schema 3, include the following fresh, complete provider responses under
+`network` in the combined private readback. Use the same verified account and
+region as the instance readback.
+
+| Readback field | AWS CLI operation | Approved inputs |
+|---|---|---|
+| `subnets` | `ec2 describe-subnets` | `--subnet-ids` with the runner subnet and NAT subnet IDs |
+| `security_groups` | `ec2 describe-security-groups` | `--group-ids` with the dedicated runner security group ID |
+| `route_tables` | `ec2 describe-route-tables` | `--route-table-ids` with the runner route table ID |
+| `nat_gateways` | `ec2 describe-nat-gateways` | `--nat-gateway-ids` with the NAT gateway ID |
+| `prefix_entries` | `ec2 get-managed-prefix-list-entries` | `--prefix-list-id` and `--target-version` from the plan |
+| `prefix_lists` | `ec2 describe-managed-prefix-lists` | `--prefix-list-ids` with the approved list ID. Read the current version after collecting entries. |
+| `flow_logs` | `ec2 describe-flow-logs` | `--flow-log-ids` with the approved flow log ID |
+
+Place the unmodified provider responses in a single object keyed by the
+readback field. Combine it with the instance, volumes, profile and Session
+Manager readback for the final verification.
+
+```sh
+jq --slurpfile network "$NETWORK_READBACK" '.network=$network[0]' \
+  "$PRIVATE_HOST_READBACK" >"$COMPLETE_READBACK"
+bash scripts/recovery-runner-host.sh verify "$PRIVATE_PLAN" "$COMPLETE_READBACK"
+```
+
+The verifier matches the live ingress and egress rules, the approved IPv4
+prefix list and its exact entries, the private route and NAT address, and active
+flow-log delivery to the approved destination. A change to a rule, route, or
+allowlist requires fresh readback and approval of the changed plan. The
+delivery status readback accompanies proof of accepted and rejected traffic in
+the approved log destination. [Security group rule fields](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-security-groups.html) · [VPC Flow Logs statuses](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-flow-logs.html)
+
 The synthetic fixture exercises both runner paths and rejects mismatched
-account, role, network, metadata and disk readbacks, including a stale
-journal attachment after runner replacement. The AWS CLI accepted
+account, role, network, metadata and disk readbacks, including wider
+network rules, an unexpected route, stale prefix versions, failed log delivery
+and a stale journal attachment after runner replacement. The AWS CLI accepted
 the rendered request in output-skeleton mode in a network-disabled Linux
 namespace.
 

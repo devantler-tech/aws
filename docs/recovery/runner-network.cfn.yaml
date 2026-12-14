@@ -153,6 +153,12 @@ Outputs:
     Value: !Ref RunnerSubnet
   RunnerSecurityGroupId:
     Value: !Ref RunnerSecurityGroup
+  RunnerRouteTableId:
+    Value: !Ref RunnerRouteTable
+  NatGatewayId:
+    Value: !Ref PublicNat
+  NatSubnetId:
+    Value: !Ref PublicSubnet
   NatPublicIpv4:
     Value: !Ref NatAddress
   FlowLogId:

@@ -4,7 +4,9 @@ root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/.." && pwd -P)
 temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT
 runner="$root/scripts/recovery-runner-host.sh"
-plan="$root/docs/recovery/runner-host-plan.example.json"
+network_plan="$root/docs/recovery/runner-host-plan.example.json"
+plan="$temp/legacy-plan.json"
+jq '.schema=1 | del(.bootstrap,.network)' "$network_plan" >"$plan"
 request="$temp/request.json"
 bash "$runner" render "$plan" >"$request"
 jq -S . "$plan" >"$temp/sorted-plan.json"
@@ -106,10 +108,7 @@ jq '.volumes.Volumes[1].Attachments[0].InstanceId="i-0123456789abcdef0"' \
 refuses verify "$temp/existing-plan.json" "$temp/stale-attachment.json"
 refuses verify "$temp/existing-plan.json" "$temp/existing-readback.json"
 
-jq '.schema=2 | .bootstrap={instance_profile_arn:"arn:aws:iam::111122223333:instance-profile/recovery-bootstrap",
-  role_arn:"arn:aws:iam::111122223333:role/recovery-bootstrap",operator_role_arn:"arn:aws:iam::111122223333:role/recovery-operator",
-  session_document:"RecoveryBootstrap",session_document_version:"1",not_before:"2026-01-02T03:00:00Z",not_after:"2026-01-02T04:00:00Z"}' \
-  "$plan" >"$temp/bootstrap-plan.json"
+jq '.schema=2 | del(.network)' "$network_plan" >"$temp/bootstrap-plan.json"
 bootstrap_plan="$temp/bootstrap-plan.json"
 bootstrap_request="$temp/bootstrap-request.json"
 bash "$runner" render "$bootstrap_plan" >"$bootstrap_request"
@@ -200,4 +199,71 @@ bash "$runner" switch-profile "$bootstrap_plan" "$temp/admitted-readback.json" |
   jq -e '.status=="runner_profile_already_active" and (has("request")|not)' >/dev/null
 jq '.connection.Status="connected"' "$temp/admitted-readback.json" >"$temp/bad-readback.json"
 refuses verify "$bootstrap_plan" "$temp/bad-readback.json"
+
+network_request="$temp/network-request.json"
+bash "$runner" render "$network_plan" >"$network_request"
+jq -e --slurpfile legacy "$bootstrap_request" '
+  .ClientToken!=$legacy[0].ClientToken and
+  (del(.ClientToken)==($legacy[0]|del(.ClientToken)))
+' "$network_request" >/dev/null
+network_token=$(jq -er .ClientToken "$network_request")
+jq --arg token "$network_token" --slurpfile p "$network_plan" '
+  $p[0] as $p | $p.network as $n |
+  (.instances.Reservations[0].Instances[0]) |= (.ClientToken=$token | .VpcId=$n.vpc_id |
+    .NetworkInterfaces[0].VpcId=$n.vpc_id) |
+  .instances.Reservations[0].Instances[0].Placement.AvailabilityZone as $zone |
+  .network={
+    subnets:{Subnets:([$p.subnet_id,$n.nat_subnet_id]|map({SubnetId:.,VpcId:$n.vpc_id,OwnerId:$p.account_id,
+      AvailabilityZone:$zone,State:"available",MapPublicIpOnLaunch:false,AssignIpv6AddressOnCreation:false}))},
+    security_groups:{SecurityGroups:[{GroupId:$p.security_group_ids[0],VpcId:$n.vpc_id,OwnerId:$p.account_id,
+      IpPermissions:[],IpPermissionsEgress:[
+        {IpProtocol:"udp",FromPort:$n.wireguard_port,ToPort:$n.wireguard_port,IpRanges:[{CidrIp:$n.wireguard_peer_cidr}]},
+        {IpProtocol:"tcp",FromPort:443,ToPort:443,PrefixListIds:[{PrefixListId:$n.https_prefix_list_id}]}]}]},
+    route_tables:{RouteTables:[{RouteTableId:$n.route_table_id,VpcId:$n.vpc_id,OwnerId:$p.account_id,
+      Associations:[{SubnetId:$p.subnet_id,Main:false,AssociationState:{State:"associated"}}],Routes:[
+        {DestinationCidrBlock:$n.vpc_cidr,GatewayId:"local",State:"active",Origin:"CreateRouteTable"},
+        {DestinationCidrBlock:"0.0.0.0/0",NatGatewayId:$n.nat_gateway_id,State:"active",Origin:"CreateRoute"}]}]},
+    nat_gateways:{NatGateways:[{NatGatewayId:$n.nat_gateway_id,VpcId:$n.vpc_id,SubnetId:$n.nat_subnet_id,
+      ConnectivityType:"public",State:"available",NatGatewayAddresses:[{PublicIp:$n.nat_public_ipv4,IsPrimary:true,Status:"succeeded"}]}]},
+    prefix_lists:{PrefixLists:[{PrefixListId:$n.https_prefix_list_id,OwnerId:$p.account_id,AddressFamily:"IPv4",
+      Version:$n.https_prefix_list_version,MaxEntries:$n.https_prefix_list_max_entries,State:"create-complete"}]},
+    prefix_entries:{Entries:($n.https_ipv4_cidrs|map({Cidr:.}))},
+    flow_logs:{FlowLogs:[{FlowLogId:$n.flow_log_id,ResourceId:$n.vpc_id,FlowLogStatus:"ACTIVE",DeliverLogsStatus:"SUCCESS",
+      TrafficType:"ALL",LogDestinationType:"cloud-watch-logs",LogGroupName:$n.log_group,DeliverLogsPermissionArn:$n.flow_log_role_arn}]}
+  }
+' "$temp/admitted-readback.json" >"$temp/network-readback.json"
+bash "$runner" verify "$network_plan" "$temp/network-readback.json" |
+  jq -e --arg token "$network_token" '.=={status:"runner_host_verified",plan_sha256:$token}' >/dev/null
+bash "$runner" bootstrap-policy "$network_plan" >/dev/null
+jq --arg token "$network_token" '.instances.Reservations[0].Instances[0].ClientToken=$token' \
+  "$bootstrap_readback" >"$temp/network-bootstrap-readback.json"
+bash "$runner" session-policy "$network_plan" "$temp/network-bootstrap-readback.json" |
+  jq -e '.operator_role_arn=="arn:aws:iam::111122223333:role/recovery-operator"' >/dev/null
+bash "$runner" switch-profile "$network_plan" "$temp/network-readback.json" |
+  jq -e --arg token "$network_token" '.status=="runner_profile_already_active" and .plan_sha256==$token' >/dev/null
+for patch in '.network.https_ipv4_cidrs=["0.0.0.0/0"]' '.network.wireguard_peer_cidr="198.51.100.1/24"' \
+  '.network.https_ipv4_cidrs=["203.0.113.300/32"]' '.network.https_prefix_list_version=0' \
+  '.network.nat_subnet_id=.subnet_id' '.network.nat_public_ipv4="192.0.02.1"' \
+  '.network.flow_log_role_arn="arn:aws:iam::111122223334:role/other"' \
+  '.security_group_ids+=["sg-1123456789abcdef0"]'; do
+  jq "$patch" "$network_plan" >"$temp/bad-plan.json"
+  refuses render "$temp/bad-plan.json"
+done
+for patch in 'del(.network)' '.network.subnets.Subnets[0].MapPublicIpOnLaunch=true' \
+  '.network.subnets.Subnets[1].AvailabilityZone="eu-central-1b"' \
+  '.instances.Reservations[0].Instances[0].NetworkInterfaces[0].VpcId="vpc-1123456789abcdef0"' \
+  '.network.security_groups.SecurityGroups[0].IpPermissions=[{IpProtocol:"tcp",FromPort:22,ToPort:22}]' \
+  '.network.security_groups.SecurityGroups[0].IpPermissionsEgress[1].IpRanges=[{CidrIp:"0.0.0.0/0"}]' \
+  '.network.security_groups.SecurityGroups[0].IpPermissionsEgress[0].ToPort+=1' \
+  '.network.route_tables.RouteTables[0].Associations[0].State="disassociated" | del(.network.route_tables.RouteTables[0].Associations[0].AssociationState)' \
+  '.network.route_tables.RouteTables[0].Routes[1].NatGatewayId="nat-1123456789abcdef0"' \
+  '.network.route_tables.RouteTables[0].Routes[1].State="blackhole"' \
+  '.network.route_tables.RouteTables[0].Routes+=[{State:"active",DestinationIpv6CidrBlock:"::/0",GatewayId:"igw-0123456789abcdef0"}]' \
+  '.network.nat_gateways.NatGateways[0].NatGatewayAddresses[0].PublicIp="192.0.2.2"' \
+  '.network.prefix_lists.PrefixLists[0].Version+=1' '.network.prefix_lists.PrefixLists[0].MaxEntries+=1' \
+  '.network.prefix_entries.Entries+=[{Cidr:"0.0.0.0/0"}]' '.network.prefix_entries.NextToken="incomplete"' \
+  '.network.flow_logs.FlowLogs[0].DeliverLogsStatus="FAILED"' '.network.flow_logs.FlowLogs[0].LogGroupName="/unapproved"'; do
+  jq "$patch" "$temp/network-readback.json" >"$temp/bad-readback.json"
+  refuses verify "$network_plan" "$temp/bad-readback.json"
+done
 printf '%s\n' 'Runner host launch and readback checks passed with synthetic provider data.'
