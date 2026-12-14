@@ -4,15 +4,20 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 workflow=${1:-"$root/.github/workflows/inspect-ses-account.yaml"}
 work=$(mktemp -d)
+expected_read_calls=$(printf '%s\n' 'sts get-caller-identity' 'sesv2 get-account')
 trap 'rm -rf "$work"' EXIT
-fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
 [[ -f $workflow ]] || fail 'inspection workflow is missing'
-yq -o=json '.' "$workflow" > "$work/workflow.json"
-yq -o=json '.' "$root/.github/workflows/set-up-ses-account.yaml" > "$work/setup.json"
+yq -o=json '.' "$workflow" >"$work/workflow.json"
+yq -o=json '.' "$root/.github/workflows/set-up-ses-account.yaml" >"$work/setup.json"
 role=$(jq -er '.jobs["set-up"].env.ROLE_ARN' "$work/setup.json")
 region=$(jq -er '.jobs["set-up"].env.AWS_REGION' "$work/setup.json")
 setup_group=$(jq -er '.concurrency.group | select(type == "string" and length > 0)' "$work/setup.json")
-account=${role#arn:aws:iam::}; account=${account%%:*}
+account=${role#arn:aws:iam::}
+account=${account%%:*}
 [[ $account =~ ^[0-9]{12}$ && $region == eu-central-1 ]] || fail 'approved source binding is unavailable'
 
 # Parse the workflow structure, including the policy, rather than looking for
@@ -53,11 +58,11 @@ jq -e --arg role "$role" --arg region "$region" --arg account "$account" --arg s
           Condition:{StringEquals:{"aws:RequestedRegion":$region}}
         }]
       }))
-' "$work/workflow.json" > /dev/null || fail 'inspection source or permission boundary changed'
-jq -er '.jobs.inspect.steps[] | select(.id == "guard") | .run | select(type == "string" and length > 0)' "$work/workflow.json" > "$work/guard.sh"
-jq -er '.jobs.inspect.steps[] | select(.id == "read") | .run | select(type == "string" and length > 0)' "$work/workflow.json" > "$work/read.sh"
+' "$work/workflow.json" >/dev/null || fail 'inspection source or permission boundary changed'
+jq -er '.jobs.inspect.steps[] | select(.id == "guard") | .run | select(type == "string" and length > 0)' "$work/workflow.json" >"$work/guard.sh"
+jq -er '.jobs.inspect.steps[] | select(.id == "read") | .run | select(type == "string" and length > 0)' "$work/workflow.json" >"$work/read.sh"
 mkdir "$work/bin"
-cat > "$work/bin/aws" <<'AWS'
+cat >"$work/bin/aws" <<'AWS'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ -z ${AWS_ACCESS_KEY_ID:-}${AWS_SECRET_ACCESS_KEY:-}${AWS_SESSION_TOKEN:-} ]] || exit 92
@@ -76,12 +81,12 @@ AWS
 chmod 0700 "$work/bin/aws"
 test_path="$work/bin:$PATH"
 reset_fixture() {
-  printf '{"Account":"%s","Arn":"private-arn-canary","UserId":"private-user-canary"}\n' "$account" > "$work/identity.json"
-  cat > "$work/account.json" <<'JSON'
+  printf '{"Account":"%s","Arn":"private-arn-canary","UserId":"private-user-canary"}\n' "$account" >"$work/identity.json"
+  cat >"$work/account.json" <<'JSON'
 {"ProductionAccessEnabled":false,"SendingEnabled":true,"EnforcementStatus":"HEALTHY","SendQuota":{"Max24HourSend":200,"MaxSendRate":1,"SentLast24Hours":0},"Details":{"ReviewDetails":{"Status":"PENDING","CaseId":"private-case-canary"},"UseCaseDescription":"private-message-canary","AdditionalContactEmailAddresses":["private-address-canary@example.invalid"]}}
 JSON
-  printf '{"inputs":{"confirm":"inspect-ses-account"}}\n' > "$work/event.json"
-  : > "$work/calls"
+  printf '{"inputs":{"confirm":"inspect-ses-account"}}\n' >"$work/event.json"
+  : >"$work/calls"
 }
 run_script() {
   env -i PATH="$test_path" FIXTURE_DIR="$work" FIXTURE_CASE="$case_name" \
@@ -105,25 +110,46 @@ receipt_shape() {
 for case_name in pending granted failed denied unknown-review missing-review-details missing-review-status unlimited; do
   reset_fixture
   case "$case_name" in
-    granted) jq '.ProductionAccessEnabled=true | .SendingEnabled=false | .EnforcementStatus="PROBATION" | .Details.ReviewDetails.Status="GRANTED" | .SendQuota.MaxSendRate=14.5' "$work/account.json" > "$work/changed.json"; mv "$work/changed.json" "$work/account.json" ;;
-    failed) jq '.Details.ReviewDetails.Status="FAILED"' "$work/account.json" > "$work/changed.json"; mv "$work/changed.json" "$work/account.json" ;;
-    denied) jq '.Details.ReviewDetails.Status="DENIED"' "$work/account.json" > "$work/changed.json"; mv "$work/changed.json" "$work/account.json" ;;
-    unknown-review) jq 'del(.Details)' "$work/account.json" > "$work/changed.json"; mv "$work/changed.json" "$work/account.json" ;;
-    missing-review-details) jq 'del(.Details.ReviewDetails)' "$work/account.json" > "$work/changed.json"; mv "$work/changed.json" "$work/account.json" ;;
-    missing-review-status) jq 'del(.Details.ReviewDetails.Status)' "$work/account.json" > "$work/changed.json"; mv "$work/changed.json" "$work/account.json" ;;
-    unlimited) jq '.SendQuota.Max24HourSend=-1' "$work/account.json" > "$work/changed.json"; mv "$work/changed.json" "$work/account.json" ;;
+    granted)
+      jq '.ProductionAccessEnabled=true | .SendingEnabled=false | .EnforcementStatus="PROBATION" | .Details.ReviewDetails.Status="GRANTED" | .SendQuota.MaxSendRate=14.5' "$work/account.json" >"$work/changed.json"
+      mv "$work/changed.json" "$work/account.json"
+      ;;
+    failed)
+      jq '.Details.ReviewDetails.Status="FAILED"' "$work/account.json" >"$work/changed.json"
+      mv "$work/changed.json" "$work/account.json"
+      ;;
+    denied)
+      jq '.Details.ReviewDetails.Status="DENIED"' "$work/account.json" >"$work/changed.json"
+      mv "$work/changed.json" "$work/account.json"
+      ;;
+    unknown-review)
+      jq 'del(.Details)' "$work/account.json" >"$work/changed.json"
+      mv "$work/changed.json" "$work/account.json"
+      ;;
+    missing-review-details)
+      jq 'del(.Details.ReviewDetails)' "$work/account.json" >"$work/changed.json"
+      mv "$work/changed.json" "$work/account.json"
+      ;;
+    missing-review-status)
+      jq 'del(.Details.ReviewDetails.Status)' "$work/account.json" >"$work/changed.json"
+      mv "$work/changed.json" "$work/account.json"
+      ;;
+    unlimited)
+      jq '.SendQuota.Max24HourSend=-1' "$work/account.json" >"$work/changed.json"
+      mv "$work/changed.json" "$work/account.json"
+      ;;
   esac
-  run_script bash "$work/guard.sh" > "$work/stdout" 2> "$work/stderr" || fail "valid guard refused: $case_name"
+  run_script bash "$work/guard.sh" >"$work/stdout" 2>"$work/stderr" || fail "valid guard refused: $case_name"
   [[ ! -s $work/stdout && ! -s $work/stderr ]] || fail 'guard emitted data'
-  run_script bash "$work/read.sh" > "$work/stdout" 2> "$work/stderr" || fail "valid inspection refused: $case_name"
-  [[ $(cat "$work/calls") == $'sts get-caller-identity\nsesv2 get-account' ]] || fail 'inspection used an unexpected API sequence'
+  run_script bash "$work/read.sh" >"$work/stdout" 2>"$work/stderr" || fail "valid inspection refused: $case_name"
+  [[ $(cat "$work/calls") == "$expected_read_calls" ]] || fail 'inspection used an unexpected API sequence'
   receipt_shape
   case "$case_name" in
     pending) jq -e '.productionAccessEnabled == false and .sendingEnabled == true and .enforcementHealthy == true and .reviewKnown == true and .reviewPending == true and .reviewStatus == "PENDING" and .max24HourSend == 200 and .maxSendRate == 1 and .sentLast24Hours == 0' "$work/stdout" >/dev/null || fail 'pending fields were changed' ;;
     granted) jq -e '.productionAccessEnabled == true and .sendingEnabled == false and .enforcementHealthy == false and .reviewKnown == true and .reviewPending == false and .reviewStatus == "GRANTED" and .maxSendRate == 14.5' "$work/stdout" >/dev/null || fail 'granted fields were changed' ;;
     failed) jq -e '.reviewKnown == true and .reviewPending == false and .reviewStatus == "FAILED"' "$work/stdout" >/dev/null || fail 'failed review status was changed' ;;
     denied) jq -e '.reviewKnown == true and .reviewPending == false and .reviewStatus == "DENIED"' "$work/stdout" >/dev/null || fail 'denied review status was changed' ;;
-    unknown-review|missing-review-details|missing-review-status) jq -e '.reviewKnown == false and .reviewPending == false and .reviewStatus == "UNKNOWN"' "$work/stdout" >/dev/null || fail 'missing review invented a known decision' ;;
+    unknown-review | missing-review-details | missing-review-status) jq -e '.reviewKnown == false and .reviewPending == false and .reviewStatus == "UNKNOWN"' "$work/stdout" >/dev/null || fail 'missing review invented a known decision' ;;
     unlimited) jq -e '.max24HourSend == -1' "$work/stdout" >/dev/null || fail 'documented unlimited quota was changed' ;;
   esac
   [[ ! -s $work/stderr ]] || fail 'success wrote a diagnostic'
@@ -133,14 +159,14 @@ done
 for case_name in wrong-account identity-api-failure identity-malformed identity-missing identity-number identity-multiple account-api-failure malformed multiple non-object missing-production null-production string-sending missing-quota string-quota negative-quota infinite-quota missing-rate missing-sent unknown-enforcement malformed-details malformed-review unknown-review-status null-review-status; do
   reset_fixture
   case "$case_name" in
-    wrong-account) printf '{"Account":"000000000000"}\n' > "$work/identity.json" ;;
-    identity-malformed) printf 'private-error-canary\n' > "$work/identity.json" ;;
-    identity-missing) printf '{}\n' > "$work/identity.json" ;;
-    identity-number) printf '{"Account":123}\n' > "$work/identity.json" ;;
-    identity-multiple) printf '{}\n' >> "$work/identity.json" ;;
-    malformed) printf 'private-error-canary\n' > "$work/account.json" ;;
-    multiple) printf '{}\n' >> "$work/account.json" ;;
-    non-object) printf '[]\n' > "$work/account.json" ;;
+    wrong-account) printf '{"Account":"000000000000"}\n' >"$work/identity.json" ;;
+    identity-malformed) printf 'private-error-canary\n' >"$work/identity.json" ;;
+    identity-missing) printf '{}\n' >"$work/identity.json" ;;
+    identity-number) printf '{"Account":123}\n' >"$work/identity.json" ;;
+    identity-multiple) printf '{}\n' >>"$work/identity.json" ;;
+    malformed) printf 'private-error-canary\n' >"$work/account.json" ;;
+    multiple) printf '{}\n' >>"$work/account.json" ;;
+    non-object) printf '[]\n' >"$work/account.json" ;;
     missing-production) filter='del(.ProductionAccessEnabled)' ;;
     null-production) filter='.ProductionAccessEnabled=null' ;;
     string-sending) filter='.SendingEnabled="false"' ;;
@@ -156,14 +182,18 @@ for case_name in wrong-account identity-api-failure identity-malformed identity-
     unknown-review-status) filter='.Details.ReviewDetails.Status="private-status-canary"' ;;
     null-review-status) filter='.Details.ReviewDetails.Status=null' ;;
   esac
-  if [[ -n ${filter:-} ]]; then jq "$filter" "$work/account.json" > "$work/changed.json"; mv "$work/changed.json" "$work/account.json"; unset filter; fi
+  if [[ -n ${filter:-} ]]; then
+    jq "$filter" "$work/account.json" >"$work/changed.json"
+    mv "$work/changed.json" "$work/account.json"
+    unset filter
+  fi
   status=0
-  run_script bash "$work/read.sh" > "$work/stdout" 2> "$work/stderr" || status=$?
+  run_script bash "$work/read.sh" >"$work/stdout" 2>"$work/stderr" || status=$?
   [[ $status != 0 && ! -s $work/stdout ]] || fail "invalid metadata accepted: $case_name"
   if [[ $case_name == wrong-account || $case_name == identity-* ]]; then
     [[ $(cat "$work/calls") == 'sts get-caller-identity' ]] || fail 'account read reached after identity refusal'
   else
-    [[ $(cat "$work/calls") == $'sts get-caller-identity\nsesv2 get-account' ]] || fail 'failure used an unexpected API sequence'
+    [[ $(cat "$work/calls") == "$expected_read_calls" ]] || fail 'failure used an unexpected API sequence'
   fi
   grep -Eq '^SES_ACCOUNT_INSPECTION=UNVERIFIED stage=(identity|account|metadata)$' "$work/stderr" || fail 'failure diagnostic is not fixed'
   private_free
@@ -181,13 +211,14 @@ for case_name in branch repository workflow actor retry runner event confirmatio
     runner) override=(RUNNER_ENVIRONMENT=self-hosted) ;;
     event) override=(GITHUB_EVENT_NAME=push) ;;
     confirmation) override=(CONFIRM=set-up-ses-account) ;;
-    extra-input) printf '{"inputs":{"confirm":"inspect-ses-account","mode":"setup"}}\n' > "$work/event.json" ;;
-    malformed-event) printf 'private-event-canary\n' > "$work/event.json" ;;
+    extra-input) printf '{"inputs":{"confirm":"inspect-ses-account","mode":"setup"}}\n' >"$work/event.json" ;;
+    malformed-event) printf 'private-event-canary\n' >"$work/event.json" ;;
     missing-event) rm "$work/event.json" ;;
   esac
-  arguments=(); [[ $case_name != arguments ]] || arguments=(setup)
+  arguments=()
+  [[ $case_name != arguments ]] || arguments=(setup)
   status=0
-  run_script env "${override[@]}" bash "$work/guard.sh" "${arguments[@]}" > "$work/stdout" 2> "$work/stderr" || status=$?
+  run_script env "${override[@]}" bash "$work/guard.sh" "${arguments[@]}" >"$work/stdout" 2>"$work/stderr" || status=$?
   [[ $status != 0 && ! -s $work/stdout && ! -s $work/calls ]] || fail "unsafe dispatch accepted: $case_name"
   [[ $(cat "$work/stderr") == SES_ACCOUNT_INSPECTION=REFUSED ]] || fail 'dispatch diagnostic is not fixed'
   private_free
@@ -206,9 +237,9 @@ if [[ $# == 0 ]]; then
       guard-bypass) change='.jobs.inspect.steps[1].if = "always()"' ;;
       concurrency-collision) change=".concurrency.group = \$setup_group" ;;
     esac
-    jq --arg setup_group "$setup_group" "$change" "$work/workflow.json" > "$work/boundary.yaml"
+    jq --arg setup_group "$setup_group" "$change" "$work/workflow.json" >"$work/boundary.yaml"
     status=0
-    bash "$root/scripts/test-inspect-ses-account.sh" "$work/boundary.yaml" > "$work/boundary.log" 2>&1 || status=$?
+    bash "$root/scripts/test-inspect-ses-account.sh" "$work/boundary.yaml" >"$work/boundary.log" 2>&1 || status=$?
     [[ $status != 0 ]] || fail "unsafe source fixture accepted: $boundary"
     grep -q '^FAIL: inspection source or permission boundary changed$' "$work/boundary.log" || fail "source fixture failed outside the structural gate: $boundary"
   done

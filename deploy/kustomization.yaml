@@ -1,3 +1,4 @@
+---
 # Root of the manifests artifact published to
 # oci://ghcr.io/devantler-tech/aws/manifests and applied by the platform's
 # `aws` tenant Kustomization. It carries devantler-tech's desired AWS state as
@@ -13,4 +14,3 @@ kind: Kustomization
 resources:
   - eks-ci/
   - email/
-
