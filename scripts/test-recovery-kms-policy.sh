@@ -130,6 +130,8 @@ with_storage | jq -e -f "$renderer" | jq -e --slurpfile sample <(with_storage) '
   $sample[0].archive as $archive |
   $archive.storage.key_arn as $key |
   ("arn:aws:s3:::"+$archive.bucket) as $bucket |
+  "s3:x-amz-server-side-encryption" as $algorithm |
+  "s3:x-amz-server-side-encryption-aws-kms-key-id" as $key_header |
   {StringEquals:{"kms:ViaService":"s3.eu-central-1.amazonaws.com"},
     StringLike:{"kms:EncryptionContext:aws:s3:arn":($bucket+"/generations/*")}} as $scope |
   {Sid:"ReadArchiveObjectsViaS3",Effect:"Allow",Action:["kms:Decrypt"],Resource:$key,Condition:$scope} as $read |
@@ -139,6 +141,12 @@ with_storage | jq -e -f "$renderer" | jq -e --slurpfile sample <(with_storage) '
   .archive_storage_key_policy_statements==[
     ($read+{Resource:"*",Principal:{AWS:$archive.reader}}),
     ($publish+{Resource:"*",Principal:{AWS:$archive.publication.publisher}})] and
+  .archive_bucket_policy.Statement[-4:]==([
+    {Sid:"DenyArchiveEncryptionOverride",Condition:{Null:{($algorithm):"false"},StringNotEquals:{($algorithm):"aws:kms"}}},
+    {Sid:"DenyArchiveKmsWithoutApprovedKey",Condition:{StringEquals:{($algorithm):"aws:kms"},Null:{($key_header):"true"}}},
+    {Sid:"DenyDifferentArchiveKmsKey",Condition:{Null:{($key_header):"false"},StringNotEquals:{($key_header):$key}}},
+    {Sid:"DenyArchiveCustomerProvidedKey",Condition:{Null:{"s3:x-amz-server-side-encryption-customer-algorithm":"false"}}}
+  ] | map(. + {Effect:"Deny",Principal:"*",Action:"s3:PutObject",Resource:($bucket+"/*")})) and
   .archive_storage=={key_arn:$key,log_bucket:$archive.storage.log_bucket,log_delivery_statement:{
     Sid:"DeliverRehearsalArchiveAccessLogs",Effect:"Allow",Principal:{Service:"logging.s3.amazonaws.com"},
     Action:"s3:PutObject",Resource:("arn:aws:s3:::"+$archive.storage.log_bucket+"/s3-access/"+$archive.bucket+"/*"),

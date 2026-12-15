@@ -164,6 +164,17 @@ then . else error("invalid key, environment or role separation") end
   else . end
 | if $input.archive | has("storage") then
     $input.archive as $archive |
+    ("arn:aws:s3:::"+$archive.bucket+"/*") as $objects |
+    "s3:x-amz-server-side-encryption" as $algorithm |
+    "s3:x-amz-server-side-encryption-aws-kms-key-id" as $key_header |
+    # Headerless writes inherit the bucket default. An explicit aws:kms
+    # request without a key uses the AWS-managed key on general purpose S3.
+    .archive_bucket_policy.Statement += ([
+      {Sid:"DenyArchiveEncryptionOverride",Condition:{Null:{($algorithm):"false"},StringNotEquals:{($algorithm):"aws:kms"}}},
+      {Sid:"DenyArchiveKmsWithoutApprovedKey",Condition:{StringEquals:{($algorithm):"aws:kms"},Null:{($key_header):"true"}}},
+      {Sid:"DenyDifferentArchiveKmsKey",Condition:{Null:{($key_header):"false"},StringNotEquals:{($key_header):$archive.storage.key_arn}}},
+      {Sid:"DenyArchiveCustomerProvidedKey",Condition:{Null:{"s3:x-amz-server-side-encryption-customer-algorithm":"false"}}}
+    ] | map(. + {Effect:"Deny",Principal:"*",Action:"s3:PutObject",Resource:$objects})) |
     storage_key_use($archive;"ReadArchiveObjectsViaS3";["kms:Decrypt"]) as $read |
     .archive_reader_identity_policy.Statement += [$read] |
     .archive_storage_key_policy_statements = [($read+{Resource:"*",Principal:{AWS:$archive.reader}})] |

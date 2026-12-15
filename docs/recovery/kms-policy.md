@@ -115,6 +115,11 @@ the lifecycle to the single incomplete upload rule. The complete
 `archive_bucket_policy` adds a TLS requirement to the approved version
 reader and optional publisher statements. Review and attach it only to
 the exact new rehearsal bucket, then read it back before allowing upload.
+With `archive.storage`, the policy lets uploads inherit the bucket default
+and requires `aws:kms` with the full approved key ARN when a client supplies
+an encryption algorithm. It also refuses a different KMS key or a
+customer-provided key. Verify both single and multipart uploads using the
+default, and confirm provider rejection of an unapproved encryption request.
 [S3 policy for TLS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/amazon-s3-policy-keys.html#example-bucket-policies-use-case-ssl)
 
 Add `archive_storage_key_policy_statements` to the reviewed policy of the
