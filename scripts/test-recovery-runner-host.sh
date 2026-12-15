@@ -153,8 +153,11 @@ bash "$runner" session-policy "$bootstrap_plan" "$bootstrap_readback" | jq -e --
     "arn:aws:ssm:eu-central-1:111122223333:document/RecoveryBootstrap"] and
     .Condition.BoolIfExists["ssm:SessionDocumentAccessCheck"]=="true" and
     .Condition.DateGreaterThanEquals["aws:CurrentTime"]==$b.not_before and .Condition.DateLessThan["aws:CurrentTime"]==$b.not_after) and
-  (.identity_policy.Statement[1] | .Action=="ssmmessages:OpenDataChannel" and .Condition.DateLessThan["aws:CurrentTime"]==$b.not_after and
-    .Condition.StringEquals["ssm:resourceTag/aws:ssmmessages:session-id"]=="${aws:userid}") and
+  (.identity_policy.Statement[1] | .Action=="ssmmessages:OpenDataChannel" and
+    .Resource=="arn:aws:ssm:eu-central-1:111122223333:session/*" and .Condition=={
+      StringEquals:{"ssm:resourceTag/aws:ssmmessages:session-id":"${aws:userid}",
+        "ssm:resourceTag/aws:ssmmessages:target-id":"i-0123456789abcdef0"},
+      DateGreaterThanEquals:{"aws:CurrentTime":$b.not_before},DateLessThan:{"aws:CurrentTime":$b.not_after}}) and
   (.identity_policy.Statement[2] | .Action=="ssm:TerminateSession" and
     .Condition.StringEquals=={"ssm:resourceTag/aws:ssmmessages:session-id":"${aws:userid}",
       "ssm:resourceTag/aws:ssmmessages:target-id":"i-0123456789abcdef0"})
@@ -197,8 +200,10 @@ jq --slurpfile good "$temp/readback.json" '
 bash "$runner" verify "$bootstrap_plan" "$temp/admitted-readback.json" | jq -e '.status=="runner_host_verified"' >/dev/null
 bash "$runner" switch-profile "$bootstrap_plan" "$temp/admitted-readback.json" |
   jq -e '.status=="runner_profile_already_active" and (has("request")|not)' >/dev/null
-jq '.connection.Status="connected"' "$temp/admitted-readback.json" >"$temp/bad-readback.json"
-refuses verify "$bootstrap_plan" "$temp/bad-readback.json"
+for patch in '.connection.Status="connected"' 'del(.associations)' 'del(.connection)' 'del(.sessions)'; do
+  jq "$patch" "$temp/admitted-readback.json" >"$temp/bad-readback.json"
+  refuses verify "$bootstrap_plan" "$temp/bad-readback.json"
+done
 
 network_request="$temp/network-request.json"
 bash "$runner" render "$network_plan" >"$network_request"

@@ -182,8 +182,9 @@ def session_policy($p; $instance):
        DateGreaterThanEquals:{"aws:CurrentTime":$p.bootstrap.not_before},DateLessThan:{"aws:CurrentTime":$p.bootstrap.not_after}}
    },{
      Effect:"Allow",Action:"ssmmessages:OpenDataChannel",Resource:"\($ssm):session/*",
-     Condition:{StringEquals:{"ssm:resourceTag/aws:ssmmessages:session-id":"${aws:userid}"},
-       DateLessThan:{"aws:CurrentTime":$p.bootstrap.not_after}}
+     Condition:{StringEquals:{"ssm:resourceTag/aws:ssmmessages:session-id":"${aws:userid}",
+       "ssm:resourceTag/aws:ssmmessages:target-id":$instance.InstanceId},
+       DateGreaterThanEquals:{"aws:CurrentTime":$p.bootstrap.not_before},DateLessThan:{"aws:CurrentTime":$p.bootstrap.not_after}}
    },{
      Effect:"Allow",Action:"ssm:TerminateSession",Resource:"\($ssm):session/*",
      Condition:{StringEquals:{"ssm:resourceTag/aws:ssmmessages:session-id":"${aws:userid}",

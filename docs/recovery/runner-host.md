@@ -84,11 +84,27 @@ that the subnet and security groups provide the private route to the runner
 and allow only the approved recovery traffic. Check that the subnet leaves
 automatic IPv6 assignment disabled for this IPv4 runner.
 
-Reuse an available approved runner by setting `existing_instance_id` to its
-exact EC2 instance ID and proceeding to verification. For a new rehearsal
-runner, leave the ID null. Use the private Session Manager bootstrap below
-when a new runner needs its initial operator access. Render a request for
-approval from the exact selected plan.
+For an existing, separately approved runner, create a schema 1 plan from the
+synthetic example. Set `existing_instance_id` to the exact EC2 instance ID and
+remove the `bootstrap` and `network` objects. For example, with the approved
+instance ID in `EXISTING_INSTANCE_ID` and the filled-in schema 3 draft in
+`DRAFT_PLAN`:
+
+```sh
+umask 077
+jq --arg instance "$EXISTING_INSTANCE_ID" \
+  '.schema=1 | .existing_instance_id=$instance | del(.bootstrap,.network)' \
+  "$DRAFT_PLAN" >"$PRIVATE_PLAN"
+```
+
+Proceed to host verification for this runner. The schema 1 receipt covers
+instance, metadata, profile and volumes. Verify its live network controls
+and that bootstrap access is closed in the direct operator session before
+admitting it, and record those checks separately.
+
+For a new rehearsal runner, leave the ID null. Use the private Session
+Manager bootstrap below when a new runner needs its initial operator access.
+Render a request for approval from the exact selected plan.
 
 ```sh
 umask 077
@@ -157,12 +173,14 @@ bash scripts/recovery-runner-host.sh session-policy "$PRIVATE_PLAN" \
 Start the session from the direct operator environment using the explicit
 approved document name. Keep document changes outside this operator role.
 Confirm denial for another instance, an unapproved document, a request
-outside the window and implicit use of any unapproved default. Use this
-session to verify the signed host kit, prepare nonsecret host settings and
-check trust pins. Keep recovery material and machine private keys in approved
-volatile custody outside the session. Preserve the normal account session
-audit settings. Review those settings for cost and technical prerequisites
-before use. The agent's trigger has its separate private SSH route.
+outside the window and implicit use of any unapproved default. Also confirm
+that opening an existing data channel requires the approved window, operator
+session and target instance. Use the session to verify the signed host kit,
+prepare nonsecret host settings and check trust pins. Keep recovery material
+and machine private keys in approved volatile custody outside the session.
+Preserve the normal account session audit settings and review their cost and
+technical prerequisites before use. The agent's trigger has its separate
+private SSH route.
 [Scope operator sessions](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-restrict-access-quickstart.html) · [Session document controls](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-schema.html)
 
 From the active bootstrap session, disable and mask the installed Systems
@@ -223,16 +241,37 @@ an explicit disposition for that volume.
 Using approved reads, save `sts get-caller-identity`, `ec2 describe-instances`
 for the exact instance, `iam get-instance-profile` for the expected profile
 and `ec2 describe-volumes` for both the root and retained journal volumes.
-Keep the provider responses
-in the private operator directory. Combine the unmodified JSON responses
-for the offline verifier.
+Keep the provider responses in the private operator directory. Use the
+unmodified JSON responses to assemble the common host readback.
 
 ```sh
 jq -n --slurpfile identity "$IDENTITY_JSON" --slurpfile instances "$INSTANCES_JSON" \
   --slurpfile profile "$PROFILE_JSON" --slurpfile volumes "$VOLUMES_JSON" \
   '{identity:$identity[0],instances:$instances[0],profile:$profile[0],volumes:$volumes[0]}' \
-  >"$NEW_PRIVATE_READBACK"
-bash scripts/recovery-runner-host.sh verify "$PRIVATE_PLAN" "$NEW_PRIVATE_READBACK"
+  >"$BASE_HOST_READBACK"
+```
+
+For schema 1, use the common host readback as the verifier input.
+
+```sh
+bash scripts/recovery-runner-host.sh verify "$PRIVATE_PLAN" "$BASE_HOST_READBACK"
+```
+
+For schemas 2 and 3, combine it with the fresh profile association, connection
+status and complete active session responses collected after the profile
+switch.
+
+```sh
+jq --slurpfile associations "$ASSOCIATIONS_JSON" --slurpfile connection "$CONNECTION_JSON" \
+  --slurpfile sessions "$SESSIONS_JSON" \
+  '. + {associations:$associations[0],connection:$connection[0],sessions:$sessions[0]}' \
+  "$BASE_HOST_READBACK" >"$PRIVATE_HOST_READBACK"
+```
+
+For schema 2, verify the host and Session Manager readback.
+
+```sh
+bash scripts/recovery-runner-host.sh verify "$PRIVATE_PLAN" "$PRIVATE_HOST_READBACK"
 ```
 
 The verifier checks the account, original launch token and tags or exact
