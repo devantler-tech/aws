@@ -24,7 +24,8 @@ Parameters:
 Rules:
   DistinctLogDestination:
     Assertions:
-      - Assert: !Not [!Equals [!Ref ArchiveBucketName, !Ref AccessLogBucketName]]
+      - Assert:
+          !Not [!Equals [!Ref ArchiveBucketName, !Ref AccessLogBucketName]]
         AssertDescription: The archive and its access log destination must be different buckets.
 
 Resources:
