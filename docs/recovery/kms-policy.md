@@ -66,6 +66,51 @@ example lives outside the reconciled tenant.
 
 [AWS KMS access guidance](https://docs.aws.amazon.com/prescriptive-guidance/latest/aws-kms-best-practices/access.html) · [AWS CLI instance role credentials](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-metadata.html)
 
+## Prepare the isolated S3 archive
+
+Review the [rehearsal archive template](rehearsal-archive.cfn.yaml) offline.
+It creates one dedicated bucket with versioning, COMPLIANCE retention,
+S3-managed server-side encryption, enforced bucket ownership and public
+access blocked. The template retains the bucket during stack deletion or
+replacement. Archive data is already encrypted by the publisher. Recovery
+decryption still uses the separate capsule key. S3-managed encryption
+keeps archive reads independent of a customer-managed KMS key.
+
+```sh
+cfn-lint -r eu-central-1 -t docs/recovery/rehearsal-archive.cfn.yaml
+```
+
+In the private approval record, bind the bucket name, account, region,
+approved retention days, expected storage and request charges, and cleanup
+owner. Use the same bucket name and retention days in the renderer input.
+Before creating a change set, confirm the account through STS and verify
+that the bucket name is new and reserved for the synthetic rehearsal.
+Obtain separate AWS approval for the bucket, policy changes and charges.
+Execute only a reviewed change set that creates the one dedicated bucket.
+[CloudFormation bucket resource](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-s3-bucket.html) · [Object Lock compliance retention](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html)
+
+From the direct operator session, use the expected account on S3 reads of
+versioning, encryption, ownership controls, public access block, Object
+Lock and lifecycle. Compare Object Lock to `archive_object_lock_configuration` and
+the lifecycle to the single incomplete upload rule. The complete
+`archive_bucket_policy` adds a TLS requirement to the approved version
+reader and optional publisher statements. Review and attach it only to
+the exact new rehearsal bucket, then read it back before allowing upload.
+[S3 policy for TLS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/amazon-s3-policy-keys.html#example-bucket-policies-use-case-ssl)
+
+Verify that an independently retained audit trail records object operations
+for this bucket. If the existing CloudTrail trail lacks coverage, include a
+bucket-scoped data event selector and its charges in the rehearsal approval.
+Read back the synthetic upload, version read and cleanup events alongside
+the runner's sanitized receipts.
+[CloudTrail events for S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/cloudtrail-logging-s3-info.html)
+
+Record each rehearsal object's version and retain-until time. Remove the
+test versions and any delete markers only after the recorded retention
+ends. Verify the archive is empty, reconcile remaining charges and record
+the approved disposition of the bucket. A deleted stack can leave the
+retained bucket behind.
+
 ## Authorize reads from the independent S3 archive
 
 To review the runner's archive access in the same ceremony, include

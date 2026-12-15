@@ -42,6 +42,7 @@ with_archive() {
 }
 with_archive | jq -e -f "$renderer" | jq -e --slurpfile sample <(with_archive) '
   $sample[0] as $input |
+  ("arn:aws:s3:::"+$input.archive.bucket) as $bucket |
   ["sts:AssumeRole","sts:SetSourceIdentity"] as $actions |
   {StringLike:{"sts:SourceIdentity":("?"*64)}} as $constraint |
   ([.archive_reader_identity_policy.Statement[].Action] == ["s3:GetObjectVersion"]) and
@@ -49,6 +50,11 @@ with_archive | jq -e -f "$renderer" | jq -e --slurpfile sample <(with_archive) '
     ("arn:aws:s3:::"+$input.archive.bucket+"/generations/${aws:SourceIdentity}/*")) and
   .archive_reader_identity_policy.Statement[0].Condition.StringEquals["s3:ResourceAccount"] == $input.archive.bucket_owner and
   .archive_bucket_policy_statement==(.archive_reader_identity_policy.Statement[0]+{Principal:{AWS:$input.archive.reader}}) and
+  .archive_bucket_policy=={Version:"2012-10-17",Statement:[
+    {Sid:"RequireArchiveTls",Effect:"Deny",Principal:"*",Action:"s3:*",
+      Resource:[$bucket,$bucket+"/*"],Condition:{Bool:{"aws:SecureTransport":"false"}}},
+    .archive_bucket_policy_statement
+  ]} and
   .archive_location.bucket_owner == $input.archive.bucket_owner and
   .archive_location.reader_role_arn == $input.archive.reader and
   (.archive_location | has("generation_sha256") | not) and
@@ -83,6 +89,7 @@ with_publisher | jq -e -f "$renderer" | jq -e --slurpfile sample <(with_publishe
   ["sts:AssumeRole","sts:SetSourceIdentity"] as $actions |
   {StringLike:{"sts:SourceIdentity":("?"*64)}} as $constraint |
   .archive_location.publisher_role_arn==$publisher.publisher and
+  .archive_bucket_policy.Statement[1:]==([.archive_bucket_policy_statement]+.archive_publisher_bucket_policy_statements) and
   .archive_publisher_trust_statement.Action==$actions and
   .archive_publisher_trust_statement.Condition==($constraint+{ArnEquals:{"aws:PrincipalArn":$publisher.host_role}}) and
   .archive_publisher_host_identity_policy.Statement==[

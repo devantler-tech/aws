@@ -138,3 +138,11 @@ then . else error("invalid key, environment or role separation") end
     } |
     .archive_location.publisher_role_arn=$publisher.publisher
   else . end
+| if $input | has("archive") then
+    ("arn:aws:s3:::"+$input.archive.bucket) as $bucket |
+    .archive_bucket_policy = {Version:"2012-10-17",Statement:([
+      {Sid:"RequireArchiveTls",Effect:"Deny",Principal:"*",Action:"s3:*",
+       Resource:[$bucket,$bucket+"/*"],Condition:{Bool:{"aws:SecureTransport":"false"}}},
+      .archive_bucket_policy_statement
+    ]+(.archive_publisher_bucket_policy_statements // []))}
+  else . end
