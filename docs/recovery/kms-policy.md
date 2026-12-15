@@ -70,33 +70,61 @@ example lives outside the reconciled tenant.
 
 Review the [rehearsal archive template](rehearsal-archive.cfn.yaml) offline.
 It creates one dedicated bucket with versioning, COMPLIANCE retention,
-S3-managed server-side encryption, enforced bucket ownership and public
-access blocked. The template retains the bucket during stack deletion or
-replacement. Archive data is already encrypted by the publisher. Recovery
-decryption still uses the separate capsule key. S3-managed encryption
-keeps archive reads independent of a customer-managed KMS key.
+customer-managed server-side encryption, enforced bucket ownership and
+public access blocked. The template retains the bucket during stack
+deletion or replacement. The storage key encrypts S3 objects. The
+separate capsule key controls access to the recovery identities.
+Keep an independent encrypted copy for recovery when AWS KMS or S3 is
+unavailable.
 
 ```sh
 cfn-lint -r eu-central-1 -t docs/recovery/rehearsal-archive.cfn.yaml
+trivy config --cf-params docs/recovery/rehearsal-archive.parameters.example.json \
+  docs/recovery/rehearsal-archive.cfn.yaml
 ```
 
+The checked-in scan parameters use synthetic values. Prepare the real
+parameters from the approved private plan.
+
 In the private approval record, bind the bucket name, account, region,
-approved retention days, expected storage and request charges, and cleanup
-owner. Use the same bucket name and retention days in the renderer input.
+approved retention days, storage key ARN, access-log destination, expected
+charges and cleanup owner. Use matching values in the template and renderer
+input, with `archive.storage` containing `key_arn` and `log_bucket`. Approve a
+symmetric storage key in the bucket's account and region. That key is distinct
+from the recovery capsule key. Keep S3 Bucket Keys disabled so KMS receives
+the object ARN in its encryption context.
 Before creating a change set, confirm the account through STS and verify
 that the bucket name is new and reserved for the synthetic rehearsal.
 Obtain separate AWS approval for the bucket, policy changes and charges.
 Execute only a reviewed change set that creates the one dedicated bucket.
-[CloudFormation bucket resource](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-s3-bucket.html) · [Object Lock compliance retention](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html)
+[CloudFormation bucket resource](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-s3-bucket.html) · [S3 KMS encryption context](https://docs.aws.amazon.com/AmazonS3/latest/userguide/specifying-kms-encryption.html)
+
+Before creating the archive, verify the approved access-log destination is a
+separate bucket in the same account and region with S3-managed encryption,
+public access blocked, and no Object Lock or default retention. An operator
+with authority over the destination adds `archive_storage.log_delivery_statement`
+to its reviewed policy. The statement restricts log delivery to the source
+archive, source account and its dedicated prefix. Verify delivery through the
+approved audit path after the first synthetic operations.
+[S3 server access log delivery](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-server-access-logging.html)
 
 From the direct operator session, use the expected account on S3 reads of
 versioning, encryption, ownership controls, public access block, Object
-Lock and lifecycle. Compare Object Lock to `archive_object_lock_configuration` and
+Lock, lifecycle and the access-log destination. Compare Object Lock to `archive_object_lock_configuration` and
 the lifecycle to the single incomplete upload rule. The complete
 `archive_bucket_policy` adds a TLS requirement to the approved version
 reader and optional publisher statements. Review and attach it only to
 the exact new rehearsal bucket, then read it back before allowing upload.
 [S3 policy for TLS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/amazon-s3-policy-keys.html#example-bucket-policies-use-case-ssl)
+
+Add `archive_storage_key_policy_statements` to the reviewed policy of the
+exact storage key. The matching identity policies allow the reader to
+decrypt via S3 and the publisher to generate a data key and decrypt via S3
+for the approved archive's generation objects. S3 version and generation
+scope remain enforced by the bucket and identity policies. Use the storage
+key ARN in the publisher plan and verify the provider recovers the exact
+published bytes. Exercise direct KMS denial and wrong-archive denial.
+[KMS via-service conditions](https://docs.aws.amazon.com/kms/latest/developerguide/conditions-kms.html#conditions-kms-via-service)
 
 Verify that an independently retained audit trail records object operations
 for this bucket. If the existing CloudTrail trail lacks coverage, include a

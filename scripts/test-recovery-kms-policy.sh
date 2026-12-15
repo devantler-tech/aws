@@ -121,4 +121,41 @@ for invalid in '.archive.publication.publisher=.archive.reader' '.archive.public
   fi
 done
 
+with_storage() {
+  with_publisher | jq '.archive.storage={
+    key_arn:"arn:aws:kms:eu-central-1:111122223333:key/22345678-1234-1234-1234-123456789012",
+    log_bucket:"fixture-recovery-access-logs"}'
+}
+with_storage | jq -e -f "$renderer" | jq -e --slurpfile sample <(with_storage) '
+  $sample[0].archive as $archive |
+  $archive.storage.key_arn as $key |
+  ("arn:aws:s3:::"+$archive.bucket) as $bucket |
+  {StringEquals:{"kms:ViaService":"s3.eu-central-1.amazonaws.com"},
+    StringLike:{"kms:EncryptionContext:aws:s3:arn":($bucket+"/generations/*")}} as $scope |
+  {Sid:"ReadArchiveObjectsViaS3",Effect:"Allow",Action:["kms:Decrypt"],Resource:$key,Condition:$scope} as $read |
+  ($read+{Sid:"PublishArchiveObjectsViaS3",Action:["kms:Decrypt","kms:GenerateDataKey"]}) as $publish |
+  .archive_reader_identity_policy.Statement[-1]==$read and
+  .archive_publisher_identity_policy.Statement[-1]==$publish and
+  .archive_storage_key_policy_statements==[
+    ($read+{Resource:"*",Principal:{AWS:$archive.reader}}),
+    ($publish+{Resource:"*",Principal:{AWS:$archive.publication.publisher}})] and
+  .archive_storage=={key_arn:$key,log_bucket:$archive.storage.log_bucket,log_delivery_statement:{
+    Sid:"DeliverRehearsalArchiveAccessLogs",Effect:"Allow",Principal:{Service:"logging.s3.amazonaws.com"},
+    Action:"s3:PutObject",Resource:("arn:aws:s3:::"+$archive.storage.log_bucket+"/s3-access/"+$archive.bucket+"/*"),
+    Condition:{ArnEquals:{"aws:SourceArn":$bucket},StringEquals:{"aws:SourceAccount":$archive.bucket_owner}}
+  }} and
+  all(.archive_bucket_policy.Statement[]; (.Action|[.]|flatten|all(test("^s3:"))))
+' >/dev/null
+with_storage | jq 'del(.archive.publication)' | jq -e -f "$renderer" |
+  jq -e '(.archive_storage_key_policy_statements|length)==1 and (has("archive_publisher_identity_policy")|not)' >/dev/null
+for invalid in '.archive.storage.key_arn=.key_arn' '.archive.storage.log_bucket=.archive.bucket' \
+  '.archive.storage.key_arn|=sub("111122223333";"111122223334")' \
+  '.archive.storage.key_arn|=sub("key/";"alias/")' 'del(.archive.storage.log_bucket)' '.archive.storage=null'; do
+  invalid_input=$(with_storage | jq "$invalid")
+  if jq -e -f "$renderer" <<<"$invalid_input" >/dev/null 2>&1; then
+    printf '%s\n' 'Unsafe archive storage policy input was accepted.' >&2
+    exit 1
+  fi
+done
+
 printf '%s\n' 'Recovery role policy checks passed.'

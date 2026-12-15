@@ -2,17 +2,25 @@
 # only. The operator supplies approved role ARNs for an existing key/account.
 def role: type == "string" and test("\\Aarn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+\\z");
 def account: split(":")[4];
+def kms_key:
+  type == "string" and test("\\Aarn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/([a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}|mrk-[a-f0-9]{32})\\z");
+def bucket_name:
+  type=="string" and test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z");
 def base_keys: ["custodian","environment","key_arn","packager","recoverer","rotation_admin"];
 def publication_roles:
   if (.archive|has("publication")) then [.archive.publication.host_role,.archive.publication.publisher] else [] end;
 def principals: [.custodian,.packager,.recoverer,.rotation_admin] +
   (if has("runner") then [.runner,.trigger] else [] end) +
   (if has("archive") then [.archive.reader] + publication_roles else [] end);
-def archive:
+def archive($capsule_key):
+  . as $archive |
   ["bucket","bucket_owner","reader","retention_days"] as $names |
-  type=="object" and (keys==$names or
-    (keys==($names+["publication"]|sort) and (.publication|type=="object" and keys==["host_role","publisher"]))) and
-  (.bucket | type=="string" and test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z")) and
+  type=="object" and (del(.publication,.storage)|keys)==$names and
+  ((has("publication")|not) or (.publication|type=="object" and keys==["host_role","publisher"])) and
+  ((has("storage")|not) or (.storage|type=="object" and keys==["key_arn","log_bucket"] and
+    (.key_arn|kms_key and .!=$capsule_key and account==$archive.bucket_owner) and
+    (.log_bucket|bucket_name and .!=$archive.bucket))) and
+  (.bucket | bucket_name) and
   (.bucket_owner | type=="string" and test("\\A[0-9]{12}\\z")) and
   (.retention_days | type=="number" and .==floor and .>=1 and .<=36500);
 def context($environment): {
@@ -44,10 +52,18 @@ def archive_trust($host; $sid):
   assume_trust($host;$sid) | .Action=archive_actions | .Condition+=archive_assume_condition;
 def archive_prefix: "generations/${aws:SourceIdentity}/";
 def archive_bucket_condition($owner): {StringEquals:{"s3:ResourceAccount":$owner}};
+def storage_key_use($archive; $sid; $actions):
+  ($archive.storage.key_arn | split(":")[3]) as $region |
+  {Sid:$sid,Effect:"Allow",Action:$actions,Resource:$archive.storage.key_arn,
+   Condition:{
+     StringEquals:{"kms:ViaService":"s3.\($region).amazonaws.com"},
+     StringLike:{"kms:EncryptionContext:aws:s3:arn":"arn:aws:s3:::\($archive.bucket)/generations/*"}
+   }};
 
+.key_arn as $capsule_key |
 if type == "object" and (keys == base_keys or keys == (base_keys + ["runner","trigger"]) or
-    (keys == (base_keys + ["archive","runner","trigger"]|sort) and (.archive|archive))) and
-    (.key_arn | type == "string" and test("\\Aarn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/([a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}|mrk-[a-f0-9]{32})\\z")) and
+    (keys == (base_keys + ["archive","runner","trigger"]|sort) and (.archive|archive($capsule_key)))) and
+    (.key_arn | kms_key) and
     (.environment | type == "string" and test("\\A[a-z][a-z0-9-]{0,40}\\z")) and
     (principals | all(.[]; role) and (length == (unique | length))) and
     ((.custodian|account) == (.key_arn|account)) and ((.rotation_admin|account) == (.key_arn|account))
@@ -145,4 +161,27 @@ then . else error("invalid key, environment or role separation") end
        Resource:[$bucket,$bucket+"/*"],Condition:{Bool:{"aws:SecureTransport":"false"}}},
       .archive_bucket_policy_statement
     ]+(.archive_publisher_bucket_policy_statements // []))}
+  else . end
+| if $input.archive | has("storage") then
+    $input.archive as $archive |
+    storage_key_use($archive;"ReadArchiveObjectsViaS3";["kms:Decrypt"]) as $read |
+    .archive_reader_identity_policy.Statement += [$read] |
+    .archive_storage_key_policy_statements = [($read+{Resource:"*",Principal:{AWS:$archive.reader}})] |
+    if $archive | has("publication") then
+      storage_key_use($archive;"PublishArchiveObjectsViaS3";["kms:Decrypt","kms:GenerateDataKey"]) as $publish |
+      .archive_publisher_identity_policy.Statement += [$publish] |
+      .archive_storage_key_policy_statements += [($publish+{Resource:"*",Principal:{AWS:$archive.publication.publisher}})]
+    else . end |
+    .archive_storage = {
+      key_arn:$archive.storage.key_arn,
+      log_bucket:$archive.storage.log_bucket,
+      log_delivery_statement:{
+        Sid:"DeliverRehearsalArchiveAccessLogs",Effect:"Allow",Principal:{Service:"logging.s3.amazonaws.com"},
+        Action:"s3:PutObject",Resource:"arn:aws:s3:::\($archive.storage.log_bucket)/s3-access/\($archive.bucket)/*",
+        Condition:{
+          ArnEquals:{"aws:SourceArn":"arn:aws:s3:::\($archive.bucket)"},
+          StringEquals:{"aws:SourceAccount":$archive.bucket_owner}
+        }
+      }
+    }
   else . end
