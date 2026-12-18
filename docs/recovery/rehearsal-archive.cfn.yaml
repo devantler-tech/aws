@@ -1,0 +1,76 @@
+---
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Private versioned archive for synthetic recovery generations.
+
+Parameters:
+  ArchiveBucketName:
+    Type: String
+    Description: New dedicated rehearsal bucket approved in the private recovery plan.
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+  ArchiveStorageKeyArn:
+    Type: String
+    Description: Approved regional customer-managed key for object encryption.
+    AllowedPattern: "^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/([a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}|mrk-[a-f0-9]{32})$"
+  AccessLogBucketName:
+    Type: String
+    Description: Approved same-account and same-region S3 access log destination.
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+  RetentionDays:
+    Type: Number
+    Description: Approved COMPLIANCE retention for the synthetic generations.
+    MinValue: 1
+    MaxValue: 36500
+
+Rules:
+  DistinctLogDestination:
+    Assertions:
+      - Assert:
+          !Not [!Equals [!Ref ArchiveBucketName, !Ref AccessLogBucketName]]
+        AssertDescription: The archive and its access log destination must be different buckets.
+
+Resources:
+  RehearsalArchive:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref ArchiveBucketName
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !Ref ArchiveStorageKeyArn
+            BucketKeyEnabled: false
+      LoggingConfiguration:
+        DestinationBucketName: !Ref AccessLogBucketName
+        LogFilePrefix: !Sub s3-access/${ArchiveBucketName}/
+      ObjectLockEnabled: true
+      ObjectLockConfiguration:
+        ObjectLockEnabled: Enabled
+        Rule:
+          DefaultRetention:
+            Mode: COMPLIANCE
+            Days: !Ref RetentionDays
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteRecoveryArchiveUploads
+            Status: Enabled
+            Prefix: generations/
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+Outputs:
+  BucketName:
+    Value: !Ref RehearsalArchive
+  BucketOwner:
+    Value: !Ref AWS::AccountId
