@@ -19,7 +19,7 @@ jobs:
     name: MegaLinter
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@1bd445d81e19641d4555ff7c989571576a69eafe # v26.12.17
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ee4117a3442b9374d5ca257c5ff2fb065e98e847 # v26.13.1
 
   inspect-ses-account:
     name: Read-only SES inspection boundaries
@@ -38,7 +38,7 @@ jobs:
   retired-repo-links:
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@1bd445d81e19641d4555ff7c989571576a69eafe # v26.12.17
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@ee4117a3442b9374d5ca257c5ff2fb065e98e847 # v26.13.1
 
   validate-manifests:
     name: 🧹 Validate manifests
@@ -138,7 +138,7 @@ jobs:
       actions: read
     steps:
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@1bd445d81e19641d4555ff7c989571576a69eafe # v26.12.17
+        uses: devantler-tech/.github/actions/aggregate-job-checks@ee4117a3442b9374d5ca257c5ff2fb065e98e847 # v26.13.1
         with:
           check-workflow-startup: "true"
           job-results: >-
