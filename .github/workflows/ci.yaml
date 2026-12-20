@@ -124,7 +124,7 @@ jobs:
 
   ci-required-checks:
     name: CI - Required Checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     needs:
       [
         validate-manifests,
