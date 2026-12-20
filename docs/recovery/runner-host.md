@@ -127,6 +127,34 @@ region, subnet and unchanged request. EC2 treats the client token as zonal
 when the request specifies a subnet. A changed scope requires fresh approval.
 [EC2 idempotency](https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-idempotency.html) · [EC2 launch request](https://docs.aws.amazon.com/cli/latest/reference/ec2/run-instances.html) · [EC2 metadata settings](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-IMDS-new-instances.html)
 
+## Sign in as the direct recovery operator
+
+For an existing AWS console role with CLI sign-in enabled, run the session
+helper in a private terminal on the independent Linux operator host. Supply
+the approved IAM role ARN and region from the private runner plan. Complete
+the browser sign-in and enter the authorization response in that terminal.
+The helper verifies the account and assumed role through STS, then emits a
+status without the identity response. The temporary login cache, CLI
+configuration and workspace stay on owner-only, swap-free RAM.
+
+```sh
+OPERATOR_STATE=/dev/shm/platform-recovery-aws-operator
+OPERATOR_ROLE=$(jq -er '.bootstrap.operator_role_arn' "$PRIVATE_PLAN")
+OPERATOR_REGION=$(jq -er '.region' "$PRIVATE_PLAN")
+bash scripts/recovery-operator-session.sh login "$OPERATOR_STATE" "$OPERATOR_REGION" "$OPERATOR_ROLE"
+bash scripts/recovery-operator-session.sh check "$OPERATOR_STATE" "$OPERATOR_REGION" "$OPERATOR_ROLE"
+```
+
+For approved operations, use `platform-recovery-operator` with
+`AWS_CONFIG_FILE` set to `$OPERATOR_STATE/config`,
+`AWS_LOGIN_CACHE_DIRECTORY` set to `$OPERATOR_STATE/login-cache`, and
+`AWS_SHARED_CREDENTIALS_FILE=/dev/null`. The sign-in status establishes
+operator identity. Keep the provider, spend and restore approvals defined
+in the rehearsal plan. Use `logout` with the same arguments at the end to
+close the local session and clear its RAM workspace. For accounts that use
+IAM Identity Center, follow the approved SSO profile procedure.
+[AWS CLI console sign-in](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html) · [STS caller identity](https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html)
+
 ## Prepare a fresh runner via private Session Manager access
 
 For a new private runner, use plan `schema: 3` and bind both the `network` and

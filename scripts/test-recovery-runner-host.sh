@@ -272,3 +272,6 @@ for patch in 'del(.network)' '.network.subnets.Subnets[0].MapPublicIpOnLaunch=tr
   refuses verify "$network_plan" "$temp/bad-readback.json"
 done
 printf '%s\n' 'Runner host launch and readback checks passed with synthetic provider data.'
+if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
+  bash "$root/scripts/test-recovery-operator-session.sh"
+fi
