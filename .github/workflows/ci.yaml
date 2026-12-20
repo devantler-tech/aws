@@ -23,7 +23,7 @@ jobs:
 
   inspect-ses-account:
     name: Read-only SES inspection boundaries
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     permissions:
       contents: read
@@ -42,7 +42,7 @@ jobs:
 
   validate-manifests:
     name: 🧹 Validate manifests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
     steps:
@@ -70,7 +70,7 @@ jobs:
 
   validate-crossplane-schemas:
     name: 🧩 Validate Crossplane schemas
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
       contents: read
@@ -78,8 +78,8 @@ jobs:
       # The CLI is downloaded from Crossplane's release host and checked against this digest
       # before it runs. The image supplies Crossplane's built-in schemas; keep it at the
       # version the platform runs (its crossplane HelmRelease).
-      CROSSPLANE_CLI_URL: https://cli.crossplane.io/stable/v2.5.0/bin/linux_amd64/crossplane
-      CROSSPLANE_CLI_SHA256: 065dd6b40c9ea5fc71e49900d5c924cc0bec7f58375922ddbde6b402f292347e
+      CROSSPLANE_CLI_URL: https://cli.crossplane.io/stable/v2.5.0/bin/linux_arm64/crossplane
+      CROSSPLANE_CLI_SHA256: 2ae3bfe43206e47454c2634dace1427bd35794f616619e8f34ce23ce5b811dfd
       CROSSPLANE_IMAGE: xpkg.crossplane.io/crossplane/crossplane:v2.4.3
     steps:
       - name: 📑 Checkout
