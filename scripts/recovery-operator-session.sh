@@ -71,7 +71,7 @@ if [[ "$operation" == login ]]; then
   trap 'exit 143' TERM
   trap 'exit 129' HUP
   mkdir -m 700 -- "$session_home" "$cache" "$session_temp"
-  printf '[profile %s]\nregion = %s\ncli_history = disabled\n' "$profile" "$region" >"$config"
+  printf '%s\n' "[profile $profile]" "region = $region" "cli_history = disabled" >"$config"
   stage=console_sign_in
   "${cli[@]}" login --remote || refuse
   stage=verify_role

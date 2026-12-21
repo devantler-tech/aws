@@ -60,6 +60,7 @@ jobs:
         run: |
           bash scripts/test-recovery-kms-policy.sh
           bash scripts/test-recovery-runner-host.sh
+          bash scripts/test-recovery-operator-session.sh
 
       - name: Validate GitHub Actions concurrency queues
         shell: bash

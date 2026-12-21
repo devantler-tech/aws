@@ -64,11 +64,11 @@ if result=$(bash "$tool" login "$state" "$region" "$role" </dev/null 2>&1); then
 [[ "$result" == 'RECOVERY_AWS_OPERATOR=REFUSED stage=private_terminal' && ! -e "$state" && ! -e "$work/calls" ]]
 printf -v login 'bash %q login %q %q %q' "$tool" "$state" "$region" "$role"
 touch "$work/wrong-account"
-if result=$(script -qefc "$login" /dev/null | tr -d '\r'); then exit 1; fi
+if result=$(script -q -e -f -c "$login" /dev/null | tr -d '\r'); then exit 1; fi
 [[ "$result" == 'RECOVERY_AWS_OPERATOR=REFUSED stage=verify_role' && ! -e "$state" ]]
 rm -- "$work/wrong-account"
 
-[[ $(script -qefc "$login" /dev/null | tr -d '\r') == RECOVERY_AWS_OPERATOR=VERIFIED ]]
+[[ $(script -q -e -f -c "$login" /dev/null | tr -d '\r') == RECOVERY_AWS_OPERATOR=VERIFIED ]]
 [[ $(bash "$tool" check "$state" "$region" "$role") == RECOVERY_AWS_OPERATOR=VERIFIED ]]
 if result=$(bash "$tool" check "$state" "$region" "${role}-wrong" 2>&1); then exit 1; fi
 [[ "$result" == 'RECOVERY_AWS_OPERATOR=REFUSED stage=session_binding' ]]
