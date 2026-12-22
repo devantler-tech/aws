@@ -1,0 +1,15 @@
+[
+  {
+    "ParameterKey": "ArchiveBucketName",
+    "ParameterValue": "fixture-recovery-archive"
+  },
+  {
+    "ParameterKey": "AccessLogBucketName",
+    "ParameterValue": "fixture-recovery-access-logs"
+  },
+  {
+    "ParameterKey": "ArchiveStorageKeyArn",
+    "ParameterValue": "arn:aws:kms:eu-central-1:111122223333:key/22345678-1234-1234-1234-123456789012"
+  },
+  { "ParameterKey": "RetentionDays", "ParameterValue": "90" }
+]

@@ -56,6 +56,11 @@ jobs:
         # successful build proves the manifests are well-formed; the schema check
         # is validate-crossplane-schemas below.
         run: kubectl kustomize deploy/ > /dev/null
+      - name: Validate recovery runner policy boundaries
+        run: |
+          bash scripts/test-recovery-kms-policy.sh
+          bash scripts/test-recovery-runner-host.sh
+          bash scripts/test-recovery-operator-session.sh
 
       - name: Validate GitHub Actions concurrency queues
         shell: bash
