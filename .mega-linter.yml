@@ -1,0 +1,10 @@
+---
+FLAVOR_SUGGESTIONS: false
+BASH_SHFMT_ARGUMENTS: [-i, "2", -ci]
+# Resolve the archive's required parameters with synthetic values during the scan.
+REPOSITORY_TRIVY_ARGUMENTS:
+  [--cf-params, docs/recovery/rehearsal-archive.parameters.example.json]
+# CI validates concurrency.queue separately because bundled actionlint predates it.
+ACTION_ACTIONLINT_ARGUMENTS:
+  - -ignore
+  - '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$'

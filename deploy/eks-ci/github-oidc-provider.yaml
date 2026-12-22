@@ -1,3 +1,4 @@
+---
 # The GitHub Actions OIDC identity provider for this AWS account. One per
 # account; every repo/workflow-scoped CI role trusts it with a `sub` condition
 # (first consumer: the KSail EKS smoke-test role, which the platform owns).
@@ -14,6 +15,7 @@ spec:
     - Update
     - LateInitialize
   forProvider:
+    # Validate the issuer via https://token.actions.githubusercontent.com/.well-known/openid-configuration.
     url: https://token.actions.githubusercontent.com
     clientIdList:
       - sts.amazonaws.com
@@ -27,4 +29,3 @@ spec:
   providerConfigRef:
     kind: ProviderConfig
     name: default
-

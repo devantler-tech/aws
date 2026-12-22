@@ -1,3 +1,4 @@
+---
 # A custom MAIL FROM domain for the company mail identity, so the envelope
 # sender is under the mailbox domain and SPF aligns for DMARC. Its MX and SPF
 # records are published by the DNS owner. Until they resolve, SES falls back to

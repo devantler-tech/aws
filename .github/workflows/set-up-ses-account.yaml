@@ -1,3 +1,4 @@
+---
 # Sets up the account's Amazon SES sending for company Email's outbound relay
 # (devantler-tech/platform#5481): the pay-per-use pricing plan, then a request
 # for production access, then a readback of the account's state.
@@ -14,7 +15,7 @@
 # neither granted nor already under review.
 name: Set Up SES Account
 
-on:
+"on":
   workflow_dispatch:
     inputs:
       confirm:

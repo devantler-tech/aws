@@ -1,0 +1,2 @@
+# This exact OIDC issuer has no landing page. Check its discovery endpoint in the manifest.
+^https://token\.actions\.githubusercontent\.com/?$

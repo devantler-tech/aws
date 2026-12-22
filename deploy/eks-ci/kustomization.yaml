@@ -1,3 +1,4 @@
+---
 # EKS CI identity: what lets KSail's "System Test - EKS" workflow reach this AWS
 # account through GitHub Actions OIDC, with no long-lived key stored anywhere.
 #

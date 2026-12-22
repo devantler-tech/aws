@@ -1,3 +1,4 @@
+---
 name: 🚀 CD
 
 # Publishes the desired AWS state (deploy/) as a cosign-signed OCI manifests
@@ -9,13 +10,12 @@ name: 🚀 CD
 # and `latest`.
 #
 # The action runs directly in this workflow, so the cosign certificate identity
-# (OIDC subject) is this repository's own release workflow on its tag —
-# https://github.com/devantler-tech/aws/.github/workflows/cd.yaml@refs/tags/vX.Y.Z
-# — whatever action revision runs (devantler-tech/monorepo ADR 0017). The
+# (OIDC subject) names devantler-tech/aws/.github/workflows/cd.yaml at the
+# release tag, regardless of the action revision (devantler-tech/monorepo ADR 0017). The
 # platform `aws` OCIRepository's verify.matchOIDCIdentity.subject accepts that
 # identity, so a new action revision needs no platform approval.
 
-on:
+"on":
   push:
     tags:
       - "v*"
@@ -49,6 +49,6 @@ jobs:
       # the SHA must be reachable from a tag, or zizmor flags it as an impostor).
       # Dependabot's github-actions ecosystem manages this pin.
       - name: 📦 Publish signed manifests
-        uses: devantler-tech/.github/actions/publish-app@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
+        uses: devantler-tech/.github/actions/publish-app@ee4117a3442b9374d5ca257c5ff2fb065e98e847 # v26.13.1
         with:
           mode: manifests
