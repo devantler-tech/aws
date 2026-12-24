@@ -1,5 +1,5 @@
-# The Crossplane packages whose schemas CI validates deploy/ against, offline, with
-# `crossplane resource validate` (scripts/validate-crossplane-schemas.sh).
+# The Crossplane packages whose schemas CI validates deploy/ against, without a cluster,
+# with the shared validate-crossplane-manifests action.
 #
 # This is the single place the provider versions are declared. Keep each equal to the
 # platform's pin in devantler-tech/platform
