@@ -49,6 +49,6 @@ jobs:
       # the SHA must be reachable from a tag, or zizmor flags it as an impostor).
       # Dependabot's github-actions ecosystem manages this pin.
       - name: 📦 Publish signed manifests
-        uses: devantler-tech/.github/actions/publish-app@ee4117a3442b9374d5ca257c5ff2fb065e98e847 # v26.13.1
+        uses: devantler-tech/.github/actions/publish-app@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
         with:
           mode: manifests
