@@ -40,7 +40,7 @@ jobs:
   retired-repo-links:
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@67b688ab70877a621539d65ab3cf9ef4973387f2 # v28.22.11
 
   validate-manifests:
     name: 🧹 Validate manifests
